@@ -29,8 +29,8 @@ create table if not exists players (
 );
 create table if not exists admin_sessions (token text primary key, created_at integer not null);
 create table if not exists quizzes (
-  id text primary key, day text not null unique, theme text not null default '',
-  status text not null default 'draft', updated_at integer not null
+  id text primary key, day text not null, slot integer not null default 0, theme text not null default '',
+  status text not null default 'draft', updated_at integer not null, unique (day, slot)
 );
 create table if not exists questions (
   id text primary key, quiz_id text not null references quizzes(id) on delete cascade,
@@ -89,11 +89,38 @@ export class Store {
     addColumn("players", "recovery_code", "text");
     addColumn("answers", "away", "integer not null default 0");
     addColumn("questions", "author_id", "text");
+    this.migrateQuizSlots();
     for (const r of this.db.query("select id from players where recovery_code is null").all() as Row[]) {
       this.db.query("update players set recovery_code = ? where id = ?").run(this.uniqueRecovery(), r.id);
     }
     this.db.exec("create unique index if not exists idx_players_recovery on players(recovery_code)");
     this.ensureSeasons(today);
+  }
+
+  /**
+   * Les anciennes bases ont « day unique » : un seul quiz par jour. SQLite ne sait pas retirer
+   * une contrainte, donc on reconstruit la table (sans cascade sur les questions).
+   */
+  private migrateQuizSlots() {
+    const cols = (this.db.query("pragma table_info(quizzes)").all() as Row[]).map((c) => c.name);
+    if (cols.includes("slot")) return;
+    this.db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      this.db.transaction(() => {
+        this.db.exec(`
+          create table quizzes_new (
+            id text primary key, day text not null, slot integer not null default 0, theme text not null default '',
+            status text not null default 'draft', updated_at integer not null, unique (day, slot)
+          );
+          insert into quizzes_new (id, day, slot, theme, status, updated_at) select id, day, 0, theme, status, updated_at from quizzes;
+          drop table quizzes;
+          alter table quizzes_new rename to quizzes;
+        `);
+        if ((this.db.query("pragma foreign_key_check").all() as Row[]).length) throw new Error("Migration des quiz : clés étrangères brisées.");
+      })();
+    } finally {
+      this.db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 
   /* ----- Code de récupération ----- */
@@ -164,26 +191,34 @@ export class Store {
     return (this.db.query("select * from questions where quiz_id = ? order by pos").all(quizId) as Row[]).map(toQuestion);
   }
   private toQuiz(r: Row | null): Quiz | null {
-    return r ? { id: r.id, day: r.day, theme: r.theme, status: r.status, questions: this.questionsOf(r.id) } : null;
+    return r ? { id: r.id, day: r.day, slot: r.slot, theme: r.theme, status: r.status, questions: this.questionsOf(r.id) } : null;
   }
-  quizByDay(day: string): Quiz | null {
-    return this.toQuiz(this.db.query("select * from quizzes where day = ?").get(day) as Row | null);
+  quizByDay(day: string, slot = 0): Quiz | null {
+    return this.toQuiz(this.db.query("select * from quizzes where day = ? and slot = ?").get(day, slot) as Row | null);
+  }
+  /** Le prochain quiz à jouer ce jour-là (le matin, puis les bonus), sinon le quiz du matin. */
+  nextQuizOfDay(day: string): Quiz | null {
+    const r = this.db.query(
+      `select q.* from quizzes q where q.day = ? and q.status != 'played'
+       and exists (select 1 from questions x where x.quiz_id = q.id) order by q.slot limit 1`,
+    ).get(day) as Row | null;
+    return this.toQuiz(r) ?? this.quizByDay(day);
   }
   quizById(id: string): Quiz | null {
     return this.toQuiz(this.db.query("select * from quizzes where id = ?").get(id) as Row | null);
   }
   quizzes(from: string, to: string): QuizSummary[] {
     return this.db.query(
-      `select q.id, q.day, q.theme, q.status, count(x.id) as count from quizzes q
-       left join questions x on x.quiz_id = q.id where q.day between ? and ? group by q.id order by q.day`,
+      `select q.id, q.day, q.slot, q.theme, q.status, count(x.id) as count from quizzes q
+       left join questions x on x.quiz_id = q.id where q.day between ? and ? group by q.id order by q.day, q.slot`,
     ).all(from, to) as QuizSummary[];
   }
-  saveQuiz(day: string, theme: string, status: QuizStatus, questions: Question[]): Quiz {
+  saveQuiz(day: string, slot: number, theme: string, status: QuizStatus, questions: Question[]): Quiz {
     const tx = this.db.transaction(() => {
-      const existing = this.db.query("select id from quizzes where day = ?").get(day) as Row | null;
+      const existing = this.db.query("select id from quizzes where day = ? and slot = ?").get(day, slot) as Row | null;
       const quizId = existing?.id ?? newId();
       if (existing) this.db.query("update quizzes set theme = ?, status = ?, updated_at = ? where id = ?").run(theme, status, Date.now(), quizId);
-      else this.db.query("insert into quizzes (id, day, theme, status, updated_at) values (?, ?, ?, ?, ?)").run(quizId, day, theme, status, Date.now());
+      else this.db.query("insert into quizzes (id, day, slot, theme, status, updated_at) values (?, ?, ?, ?, ?, ?)").run(quizId, day, slot, theme, status, Date.now());
       this.db.query("delete from questions where quiz_id = ?").run(quizId);
       const ins = this.db.query(
         `insert into questions (id, quiz_id, pos, type, prompt, emoji, image_id, data, time_limit, speed_bonus, double_points, author_id)
@@ -335,9 +370,9 @@ export class Store {
       this.db.query("delete from games where id = ?").run(id);
     })();
   }
-  /** Supprime le quiz d'un jour, ses questions et ses parties. */
-  deleteQuiz(day: string) {
-    const q = this.db.query("select id from quizzes where day = ?").get(day) as Row | null;
+  /** Supprime un quiz (le matin ou un bonus), ses questions et ses parties. */
+  deleteQuiz(day: string, slot = 0) {
+    const q = this.db.query("select id from quizzes where day = ? and slot = ?").get(day, slot) as Row | null;
     if (!q) return;
     for (const g of this.db.query("select id from games where quiz_id = ?").all(q.id) as Row[]) this.deleteGame(g.id);
     this.db.transaction(() => {
@@ -515,10 +550,16 @@ export class Store {
     const presque = best([...seconds.entries()], (v) => v);
     award("presque", "🥈", "Le Roi du presque", "Le plus de 2es places de la semaine.", presque.ids, `${presque.val} fois 2e`);
 
-    // 🎯 Le Métronome : n'a manqué aucun standup (au moins 2 parties dans la semaine).
-    if (nGames >= 2) {
-      const all = [...tot.entries()].filter(([, t]) => t.played === nGames).sort((a, b) => b[1].pts - a[1].pts).map(([id]) => id);
-      award("metronome", "🎯", "Le Métronome", "Présent à tous les standups de la semaine.", all, `${nGames} sur ${nGames}`);
+    // 🎯 Le Métronome : n'a manqué aucun standup (au moins 2 dans la semaine). Les quiz bonus ne comptent pas.
+    const standups = new Set((this.db.query(
+      `select g.id from games g left join quizzes q on q.id = g.quiz_id
+       where g.day between ? and ? and g.ended_at is not null and coalesce(q.slot, 0) = 0`,
+    ).all(week, friday) as Row[]).map((r) => r.id as string));
+    if (standups.size >= 2) {
+      const present = new Map<string, number>();
+      for (const r of perGame) if (standups.has(r.game_id)) present.set(r.player_id, (present.get(r.player_id) ?? 0) + 1);
+      const all = [...present.entries()].filter(([, n]) => n === standups.size).map(([id]) => id).sort((a, b) => tot.get(b)!.pts - tot.get(a)!.pts);
+      award("metronome", "🎯", "Le Métronome", "Présent à tous les standups de la semaine.", all, `${standups.size} sur ${standups.size}`);
     }
 
     // 🧠 Le Cerveau : le plus de bonnes réponses sans jamais quitter l'onglet.

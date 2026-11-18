@@ -97,7 +97,7 @@ export class Game {
     return {
       phase: this.phase,
       gameId: this.gameId,
-      quiz: this.quiz && { id: this.quiz.id, day: this.quiz.day, theme: this.quiz.theme },
+      quiz: this.quiz && { id: this.quiz.id, day: this.quiz.day, slot: this.quiz.slot, theme: this.quiz.theme },
       qIndex: this.qIndex,
       qCount: this.quiz?.questions.length ?? 0,
       question: showQ ? sanitize(q, this.hintsShown, this.phase === "reveal") : null,

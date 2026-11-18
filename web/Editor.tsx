@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type DragEvent } from "react";
-import { TYPES, TYPE_LABEL, upcomingWeekdays, weekday, type QType, type Question, type Quiz, type QuizStatus, type QuizSummary } from "../src/shared";
+import { MAX_BONUS, slotLabel, TYPES, TYPE_LABEL, upcomingWeekdays, weekday, type QType, type Question, type Quiz, type QuizStatus, type QuizSummary } from "../src/shared";
 import { api, frDay, resizeImage, toast } from "./lib";
 import { SubmissionInbox } from "./fun";
 import { HuntEditor, HuntPreview } from "./hunt";
@@ -16,7 +16,7 @@ const STYLES = ["Piano instru", "Guitare", "Chanté", "Kazoo", "Version opéra",
 const TIMES = [10, 15, 20, 30, 45, 60, 75, 90];
 const tmpId = () => Math.random().toString(36).slice(2, 10);
 
-const defaultTheme = (day: string) => ({ 3: "Mercredi musical", 5: "Vendredi fou" } as Record<number, string>)[weekday(day)] ?? "Quiz du matin";
+const defaultTheme = (day: string, slot = 0) => slot ? "Quiz bonus" : ({ 3: "Mercredi musical", 5: "Vendredi fou" } as Record<number, string>)[weekday(day)] ?? "Quiz du matin";
 
 function blankQuestion(type: QType, day: string): Question {
   const base = { id: tmpId(), type, prompt: "", emoji: "❓", imageId: null, timeLimit: 20, speedBonus: true, doublePoints: weekday(day) === 5 };
@@ -43,6 +43,7 @@ function Editor() {
   const days = useMemo(() => upcomingWeekdays(10), []);
   const [list, setList] = useState<QuizSummary[]>([]);
   const [day, setDay] = useState(days[0]!);
+  const [slot, setSlot] = useState(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [qi, setQi] = useState(0);
   const [dirty, setDirty] = useState(false);
@@ -52,23 +53,23 @@ function Editor() {
   useEffect(() => { void refreshList(); }, [refreshList]);
   useEffect(() => {
     setDraft(null);
-    api<Quiz | null>(`/api/quizzes/${day}`).then((q) => {
-      setDraft(q ? { theme: q.theme, status: q.status, questions: q.questions } : { theme: defaultTheme(day), status: "draft", questions: [] });
+    api<Quiz | null>(`/api/quizzes/${day}?slot=${slot}`).then((q) => {
+      setDraft(q ? { theme: q.theme, status: q.status, questions: q.questions } : { theme: defaultTheme(day, slot), status: "draft", questions: [] });
       setQi(0); setDirty(false);
     }).catch((e) => toast(e.message));
-  }, [day]);
+  }, [day, slot]);
 
   const q = draft?.questions[qi];
   const patch = (fn: (d: Draft) => Draft) => { setDraft((d) => (d ? fn(d) : d)); setDirty(true); };
   const patchQ = (fn: (q: Question) => Question) => patch((d) => ({ ...d, questions: d.questions.map((x, i) => (i === qi ? fn(x) : x)) }));
   const patchData = (data: Partial<Question["data"]>) => patchQ((x) => ({ ...x, data: { ...x.data, ...data } }));
 
-  const switchDay = (d: string) => {
+  const switchTo = (d: string, s: number) => {
     if (dirty && !confirm("Tu as des changements non enregistrés. Les abandonner?")) return;
-    setDay(d);
+    setDay(d); setSlot(s);
   };
   const addQuestion = () => {
-    const type: QType = weekday(day) === 3 && !draft?.questions.length ? "music" : "mc";
+    const type: QType = weekday(day) === 3 && !slot && !draft?.questions.length ? "music" : "mc";
     patch((d) => ({ ...d, questions: [...d.questions, blankQuestion(type, day)] }));
     setQi(draft?.questions.length ?? 0);
   };
@@ -86,8 +87,8 @@ function Editor() {
   const removeQuiz = async () => {
     if (!confirm("Supprimer ce quiz, ses questions et ses parties jouées (et leurs points)?")) return;
     try {
-      await api(`/api/quizzes/${day}`, { method: "DELETE" });
-      setDraft({ theme: defaultTheme(day), status: "draft", questions: [] });
+      await api(`/api/quizzes/${day}?slot=${slot}`, { method: "DELETE" });
+      setDraft({ theme: defaultTheme(day, slot), status: "draft", questions: [] });
       setQi(0); setDirty(false);
       void refreshList();
       toast("Quiz supprimé");
@@ -97,11 +98,11 @@ function Editor() {
     if (!draft) return;
     setSaving(true);
     try {
-      const saved = await api<Quiz>(`/api/quizzes/${day}`, { method: "PUT", body: { ...draft, status: status ?? draft.status } });
+      const saved = await api<Quiz>(`/api/quizzes/${day}?slot=${slot}`, { method: "PUT", body: { ...draft, status: status ?? draft.status } });
       setDraft({ theme: saved.theme, status: saved.status, questions: saved.questions });
       setDirty(false);
       void refreshList();
-      toast(status === "ready" ? `Quiz du ${frDay(day, { weekday: "long", day: "numeric" })} prêt à jouer!` : "Enregistré");
+      toast(status === "ready" ? `${slot ? `${slotLabel(slot)} du` : "Quiz du"} ${frDay(day, { weekday: "long", day: "numeric" })} prêt à jouer!` : "Enregistré");
     } catch (e) { toast((e as Error).message); }
     finally { setSaving(false); }
   };
@@ -133,7 +134,11 @@ function Editor() {
     if (f) void upload(f, "image"); else toast("Glisse un fichier image (JPG, PNG, GIF).");
   };
 
-  const summary = (d: string) => list.find((x) => x.day === d);
+  const summary = (d: string, s = 0) => list.find((x) => x.day === d && x.slot === s);
+  const bonusesOf = (d: string) => list.filter((x) => x.day === d && x.slot > 0);
+  // Les créneaux du jour : le matin, les bonus enregistrés, et celui en cours de création.
+  const slots = [...new Set([0, ...bonusesOf(day).map((x) => x.slot), slot])].sort((a, b) => a - b);
+  const nextSlot = Math.max(...slots) + 1;
 
   return (
     <div className="matt">
@@ -143,10 +148,10 @@ function Editor() {
             {days.map((d) => {
               const s = summary(d);
               return (
-                <button key={d} className="dayrow" aria-pressed={d === day} onClick={() => switchDay(d)}>
+                <button key={d} className="dayrow" aria-pressed={d === day} onClick={() => switchTo(d, 0)}>
                   <span className="dn">{frDay(d, { weekday: "short", day: "numeric", month: "short" })}</span>
                   {s?.status === "ready" ? <span className="pill good">Prêt</span> : s?.status === "played" ? <span className="pill">Joué</span> : s?.count ? <span className="pill warn">Brouillon</span> : <span className="pill">À préparer</span>}
-                  <span className="dt">{s?.theme || defaultTheme(d)} · {s?.count ?? 0} question{(s?.count ?? 0) > 1 ? "s" : ""}</span>
+                  <span className="dt">{s?.theme || defaultTheme(d)} · {s?.count ?? 0} question{(s?.count ?? 0) > 1 ? "s" : ""}{bonusesOf(d).length ? <> · <b>+{bonusesOf(d).length} bonus</b></> : null}</span>
                 </button>
               );
             })}
@@ -158,8 +163,15 @@ function Editor() {
       <div className="col">
         <div className="card">
           <div className="ed-head">
-            <div><p className="eyebrow">{frDay(day)}</p><h2 className="ed-title">Préparer le quiz</h2></div>
+            <div><p className="eyebrow">{frDay(day)}</p><h2 className="ed-title">{slot ? `Préparer le quiz bonus ${slot}` : "Préparer le quiz"}</h2></div>
             {draft && <div className="field" style={{ minWidth: 200 }}><label htmlFor="theme">Thème du jour</label><input id="theme" className="input" value={draft.theme} onChange={(e) => patch((d) => ({ ...d, theme: e.target.value }))} /></div>}
+          </div>
+          <div className="qtabs" role="group" aria-label="Quiz de la journée">
+            {slots.map((s) => {
+              const sum = summary(day, s);
+              return <button key={s} className="qtab" aria-pressed={s === slot} onClick={() => s !== slot && switchTo(day, s)} title={sum?.theme}>{s ? `⭐ ${slotLabel(s)}` : "☀️ Quiz du matin"}{sum?.status === "ready" ? " ✓" : ""}</button>;
+            })}
+            {nextSlot <= MAX_BONUS && <button className="qtab add" onClick={() => switchTo(day, nextSlot)} title="Un autre quiz le même jour, à jouer à un autre moment">+ Quiz bonus</button>}
           </div>
           {!draft ? <p className="muted">Chargement…</p> : (
             <>
@@ -168,7 +180,7 @@ function Editor() {
                 <button className="qtab add" onClick={addQuestion}>+ Ajouter</button>
               </div>
               {!q ? (
-                <div className="empty"><p className="eyebrow">Rien encore</p><p>Aucune question pour ce jour-là. {weekday(day) === 3 ? "C'est mercredi : la première sera musicale!" : "Trois questions, c'est parfait pour un standup."}</p><button className="btn primary" onClick={addQuestion}>Ajouter une question</button></div>
+                <div className="empty"><p className="eyebrow">Rien encore</p><p>{slot ? "Aucune question dans ce quiz bonus. Il se joue quand tu veux dans la journée : ouvre-le depuis l'écran d'animation." : "Aucune question pour ce jour-là."} {slot ? "" : weekday(day) === 3 ? "C'est mercredi : la première sera musicale!" : "Trois questions, c'est parfait pour un standup."}</p><button className="btn primary" onClick={addQuestion}>Ajouter une question</button></div>
               ) : (
                 <div className="form">
                   <div className="field"><span className="flabel">Type de question</span>
@@ -216,7 +228,7 @@ function Editor() {
                 <span className="row">
                   <button className="btn" disabled={saving} onClick={() => save()}>Enregistrer</button>
                   <button className="btn primary" disabled={saving || !draft.questions.length} onClick={() => save("ready")}>Marquer prêt</button>
-                  {summary(day) && <button className="btn ghost sm danger" disabled={saving} onClick={removeQuiz}>Supprimer ce quiz</button>}
+                  {summary(day, slot) && <button className="btn ghost sm danger" disabled={saving} onClick={removeQuiz}>Supprimer ce quiz</button>}
                 </span>
               </div>
             </>

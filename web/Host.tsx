@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { dayStr, type Player, type QuizSummary } from "../src/shared";
+import { dayStr, slotLabel, type Player, type QuizSummary } from "../src/shared";
 import { api, confetti, frDay, sfx, toast, useCountdown, useGame } from "./lib";
 import { ApplauseMeter, PowerLine, ShellBanner } from "./fun";
 import { HuntLive } from "./hunt";
@@ -25,7 +25,7 @@ function Host() {
     api<QuizSummary[]>(`/api/quizzes?from=${from}`).then((list) => {
       const usable = list.filter((q) => q.count > 0);
       setQuizzes(usable);
-      const pick = usable.find((q) => q.day === today) ?? usable.find((q) => q.day >= today && q.status === "ready") ?? usable.at(-1);
+      const pick = usable.find((q) => q.day === today && q.status !== "played") ?? usable.find((q) => q.day === today) ?? usable.find((q) => q.day >= today && q.status === "ready") ?? usable.at(-1);
       if (pick) setQuizId(pick.id);
     }).catch((e) => toast(e.message));
     api<Player[]>("/api/players").then((p) => { setPlayers(p); setBonusFor(p[0]?.id ?? ""); }).catch(() => {});
@@ -55,7 +55,7 @@ function Host() {
               <label className="sr" htmlFor="quiz-pick">Quiz à jouer</label>
               <select id="quiz-pick" className="input" value={quizId} onChange={(e) => setQuizId(e.target.value)}>
                 {!quizzes.length && <option value="">Aucun quiz prêt</option>}
-                {quizzes.map((q) => <option key={q.id} value={q.id}>{frDay(q.day, { weekday: "short", day: "numeric", month: "short" })} · {q.theme || "Quiz"} · {q.count} q.{q.status === "played" ? " · déjà joué" : ""}</option>)}
+                {quizzes.map((q) => <option key={q.id} value={q.id}>{frDay(q.day, { weekday: "short", day: "numeric", month: "short" })}{q.slot ? ` · ⭐ ${slotLabel(q.slot)}` : ""} · {q.theme || "Quiz"} · {q.count} q.{q.status === "played" ? " · déjà joué" : ""}</option>)}
               </select>
               <button className="btn primary" disabled={!quizId} onClick={() => host("open", { quizId })}>Ouvrir la partie</button>
               <a className="btn ghost" href="#/matt">Préparer un quiz</a>

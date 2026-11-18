@@ -169,9 +169,14 @@ export interface Submission {
 
 export type QuizStatus = "draft" | "ready" | "played";
 
+/** 0 : le quiz du matin. 1 et plus : les quiz bonus du même jour, joués à un autre moment. */
+export const MAX_BONUS = 5;
+export const slotLabel = (slot: number) => (slot ? `Bonus ${slot}` : "Quiz du matin");
+
 export interface Quiz {
   id: string;
   day: string;
+  slot: number;
   theme: string;
   status: QuizStatus;
   questions: Question[];
@@ -180,6 +185,7 @@ export interface Quiz {
 export interface QuizSummary {
   id: string;
   day: string;
+  slot: number;
   theme: string;
   status: QuizStatus;
   count: number;
@@ -207,7 +213,7 @@ export type Phase = "idle" | "lobby" | "question" | "reveal" | "podium";
 export interface PublicState {
   phase: Phase;
   gameId: string | null;
-  quiz: { id: string; day: string; theme: string } | null;
+  quiz: { id: string; day: string; slot: number; theme: string } | null;
   qIndex: number;
   qCount: number;
   question: Question | null;

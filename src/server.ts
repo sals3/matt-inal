@@ -4,7 +4,7 @@ import { openStore } from "./db";
 import { Game } from "./game";
 import { SCENES } from "./scenes";
 import { raceLevel } from "./race";
-import { addDays, dayStr, mondayOf, nameKey, TYPES, type ClientMsg, type Player, type PowerKind, type Question, type QuizStatus, type ServerMsg } from "./shared";
+import { addDays, dayStr, MAX_BONUS, mondayOf, nameKey, TYPES, type ClientMsg, type Player, type PowerKind, type Question, type QuizStatus, type ServerMsg } from "./shared";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TEAM_CODE = (process.env.TEAM_CODE ?? "MATIN").trim().toUpperCase();
@@ -37,6 +37,11 @@ const playerOf = (req: Request) => store.playerByToken(bearer(req));
 const isAdmin = (req: Request) => store.isAdmin(req.headers.get("x-admin") ?? "");
 const clean = (s: unknown, max: number) => String(s ?? "").trim().slice(0, max);
 const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+/** Créneau du quiz dans la journée (?slot=) : 0 pour le matin, 1 à MAX_BONUS pour les bonus. null si invalide. */
+const slotOf = (req: Request): number | null => {
+  const raw = new URL(req.url).searchParams.get("slot") ?? "0";
+  return /^\d+$/.test(raw) && Number(raw) <= MAX_BONUS ? Number(raw) : null;
+};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const TAKEN = "Ce nom est déjà pris. Bien essayé 😏";
@@ -215,8 +220,8 @@ server = Bun.serve<WsData, any>({
 
     "/api/today": (req) => {
       if (!playerOf(req) && !isAdmin(req)) return fail("Non connecté.", 401);
-      const quiz = store.quizByDay(dayStr());
-      return json({ day: dayStr(), quiz: quiz && { theme: quiz.theme, count: quiz.questions.length, status: quiz.status } });
+      const quiz = store.nextQuizOfDay(dayStr());
+      return json({ day: dayStr(), quiz: quiz && { theme: quiz.theme, count: quiz.questions.length, status: quiz.status, bonus: quiz.slot > 0 } });
     },
 
     "/api/quizzes": (req) => {
@@ -229,23 +234,27 @@ server = Bun.serve<WsData, any>({
     "/api/quizzes/:day": {
       DELETE: (req) => {
         if (!isAdmin(req)) return fail("Réservé à Matt.", 401);
-        if (!isDay(req.params.day)) return fail("Date invalide.");
-        if (game.quiz?.day === req.params.day) return fail("Ce quiz est en cours : ferme la partie d'abord.");
-        store.deleteQuiz(req.params.day);
+        const slot = slotOf(req);
+        if (!isDay(req.params.day) || slot === null) return fail(slot === null ? "Créneau invalide." : "Date invalide.");
+        if (game.quiz?.day === req.params.day && game.quiz.slot === slot) return fail("Ce quiz est en cours : ferme la partie d'abord.");
+        store.deleteQuiz(req.params.day, slot);
         return json({ ok: true });
       },
       GET: (req) => {
         if (!isAdmin(req)) return fail("Réservé à Matt.", 401);
-        return isDay(req.params.day) ? json(store.quizByDay(req.params.day)) : fail("Date invalide.");
+        const slot = slotOf(req);
+        if (slot === null) return fail("Créneau invalide.");
+        return isDay(req.params.day) ? json(store.quizByDay(req.params.day, slot)) : fail("Date invalide.");
       },
       PUT: async (req) => {
         if (!isAdmin(req)) return fail("Réservé à Matt.", 401);
         const day = req.params.day;
-        if (!isDay(day)) return fail("Date invalide.");
+        const slot = slotOf(req);
+        if (!isDay(day) || slot === null) return fail(slot === null ? "Créneau invalide." : "Date invalide.");
         const b = await body<{ theme: string; status: QuizStatus; questions: unknown[] }>(req);
         const questions = (Array.isArray(b.questions) ? b.questions : []).slice(0, 20).map(cleanQuestion).filter((q): q is Question => !!q);
         const status: QuizStatus = b.status === "ready" || b.status === "played" ? b.status : "draft";
-        return json(store.saveQuiz(day, clean(b.theme, 80), status, questions));
+        return json(store.saveQuiz(day, slot, clean(b.theme, 80), status, questions));
       },
     },
 

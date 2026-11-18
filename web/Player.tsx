@@ -143,15 +143,15 @@ function PlayerGame({ me, setMe }: { me: Player; setMe: (p: Player) => void }) {
 }
 
 function Idle({ me, onPropose }: { me: Player; onPropose: () => void }) {
-  const [today, setToday] = useState<{ day: string; quiz: { theme: string; count: number; status: string } | null } | null>(null);
+  const [today, setToday] = useState<{ day: string; quiz: { theme: string; count: number; status: string; bonus: boolean } | null } | null>(null);
   useEffect(() => { api<typeof today>("/api/today").then(setToday).catch(() => {}); }, []);
   return (
     <>
       <div><p className="eyebrow">{today ? frDay(today.day) : " "}</p><h1 className="hello">Bon matin, <em>{me.name}!</em></h1></div>
       <p className="lede">
         {today?.quiz && today.quiz.status !== "played"
-          ? <>Matt a préparé <strong>{today.quiz.count} question{today.quiz.count > 1 ? "s" : ""}</strong>{today.quiz.theme ? <> ({today.quiz.theme})</> : null}. La partie s'ouvre ici dès qu'il la lance au standup : garde cette page ouverte.</>
-          : today?.quiz?.status === "played" ? <>Le quiz de ce matin est déjà joué. Va voir le classement, et à demain!</>
+          ? <>Matt a préparé {today.quiz.bonus ? <>un <strong>quiz bonus</strong> de </> : null}<strong>{today.quiz.count} question{today.quiz.count > 1 ? "s" : ""}</strong>{today.quiz.theme ? <> ({today.quiz.theme})</> : null}. La partie s'ouvre ici dès qu'il la lance{today.quiz.bonus ? "" : " au standup"} : garde cette page ouverte.</>
+          : today?.quiz?.status === "played" ? <>Les quiz d'aujourd'hui sont déjà joués. Va voir le classement, et à demain!</>
           : <>Pas encore de quiz pour aujourd'hui. Dès que Matt lance une partie, elle apparaît ici automatiquement.</>}
       </p>
       <div className="how">
