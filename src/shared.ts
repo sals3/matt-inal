@@ -1,6 +1,6 @@
 // Types et utilitaires partagés entre le serveur et le navigateur.
 
-export type QType = "mc" | "tf" | "zoom" | "rebus" | "majority" | "closest" | "music" | "hunt" | "race";
+export type QType = "mc" | "tf" | "zoom" | "rebus" | "majority" | "closest" | "music" | "hunt" | "race" | "kart";
 
 export const TYPES: { id: QType; label: string; hint: string }[] = [
   { id: "mc", label: "Choix multiple", hint: "Une bonne réponse parmi quatre." },
@@ -12,6 +12,7 @@ export const TYPES: { id: QType; label: string; hint: string }[] = [
   { id: "music", label: "Mercredi musical", hint: "Matt joue, l'équipe devine le titre et l'artiste." },
   { id: "hunt", label: "Chasse aux trésors", hint: "Des objets cachés dans un décor : le premier qui trouve tout gagne." },
   { id: "race", label: "La grande course", hint: "Chacun nage son poisson : évite les requins, les filets et les méduses jusqu'à l'arrivée." },
+  { id: "kart", label: "Grand Prix Merguez-di", hint: "La course de karts du mercredi : choisis ton pilote-aliment et ton kart, puis pilote au clavier." },
 ];
 export const TYPE_LABEL = Object.fromEntries(TYPES.map((t) => [t.id, t.label])) as Record<QType, string>;
 
@@ -74,6 +75,10 @@ export interface QData {
   /** 🏁 La grande course : graine du parcours et état de la mer. */
   seed?: number;
   level?: "calme" | "agite" | "tempete";
+  /** 🏎️ Grand Prix Merguez-di : piste, nombre de tours, grille complétée par des bots. */
+  track?: TrackId;
+  laps?: number;
+  bots?: boolean;
 }
 
 export interface Question {
@@ -238,6 +243,8 @@ export interface PublicState {
   hunt: Record<string, number>;
   /** 🏁 Course en cours : distance (m), vies, et arrivée ou croqué. */
   race: Record<string, { d: number; lives: number; done?: "finish" | "eaten"; place?: number }>;
+  /** 🏎️ Grand Prix en cours (garage, grille, arrivées). */
+  kart: KartPublic | null;
   presence: Player[];
   reveal: Reveal | null;
   totals: Record<string, number>;
@@ -290,11 +297,42 @@ export interface Sticker {
   playerId: string | null;
 }
 
+/* ---------- Grand Prix Merguez-di ---------- */
+
+export type PilotId = "poutine" | "hotdog" | "pizza" | "taco" | "sushi" | "croissant" | "beigne" | "brocoli";
+export type KartId = "chariot" | "lunch" | "toaster";
+export type TrackId = "cafeteria" | "cabane";
+export type ItemKind = "chili" | "chili3" | "meatball" | "sprout" | "syrup" | "mustard" | "lettuce" | "sugar" | "pie";
+export interface KartEntry { pilot: PilotId; kart: KartId; ready: boolean; bot?: string /* nom du bot */ }
+export interface KartPublic {
+  track: TrackId; laps: number;
+  go: number;            // heure serveur du feu vert (recule si tout le monde est prêt)
+  entries: Record<string, KartEntry>;
+  order: string[];       // ordre de la grille, fixé au moment du décompte
+  finished: { id: string; place: number; time: number }[];
+  endAt: number | null;  // fin forcée : arrivée du premier humain + 30 s
+  final: { id: string; place: number; time?: number; prog: number }[] | null; // à la révélation, bots compris
+}
+export interface KartSnap { id: string; x: number; y: number; a: number; v: number; lap: number; place: number; fx: number }
+export interface Shot { id: string; kind: "meatball" | "sprout" | "syrup"; owner: string; x: number; y: number; a: number; at: number; target?: string }
+export type KartEvent =
+  | { k: "shot"; shot: Shot }
+  | { k: "gone"; id: string; hit?: string }
+  | { k: "mustard"; from: string; to: string[] }
+  | { k: "pie"; from: string; to: string; land: number }
+  | { k: "hit"; by: string; to: string; item: ItemKind }
+  | { k: "finish"; id: string; place: number };
+
 export type ClientMsg =
   | { t: "answer"; qid: string; value: unknown; stake?: number }
   | { t: "help"; target: string }
   | { t: "tap"; qid: string; x: number; y: number }
   | { t: "race"; qid: string; d: number; lives: number }
+  | { t: "kpick"; qid: string; pilot: PilotId; kart: KartId; ready?: boolean }
+  | { t: "kpos"; qid: string; x: number; y: number; a: number; v: number; fx: number }
+  | { t: "kbox"; qid: string; box: number }
+  | { t: "kuse"; qid: string; back?: boolean }
+  | { t: "khit"; qid: string; item: ItemKind; shot?: string; by?: string }
   | { t: "react"; e?: string; sticker?: string; target?: string }
   | { t: "away" }
   | { t: "power"; kind: PowerKind }
@@ -311,6 +349,10 @@ export type ServerMsg =
   | { t: "stickers" }
   /** Réponse privée à un clic de la chasse : objet trouvé, ou raté (étourdi un moment). */
   | { t: "tap"; hit: number | null; x: number; y: number; stunMs?: number }
+  | { t: "karts"; at: number; k: KartSnap[] }
+  | { t: "kev"; ev: KartEvent }
+  /** Objet en main du pilote (n : piments restants du trio). */
+  | { t: "kitem"; item: ItemKind | null; n?: number }
   | { t: "error"; msg: string };
 
 export const REACTIONS = ["😂", "🔥", "😱", "👏", "☕", "🎉"];

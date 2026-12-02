@@ -219,7 +219,7 @@ function QuestionView({ s, me, g, inv }: { s: PublicState; me: Player; g: Return
     <>
       <QHead s={s} right={<Timer left={left} frac={frac} />} />
       <ShellBanner s={s} />
-      {!["hunt", "race"].includes(q.type) && <Visual q={q} zoom={zoom} blur={blur} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
+      {!["hunt", "race", "kart"].includes(q.type) && <Visual q={q} zoom={zoom} blur={blur} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
       <h2 className="prompt">{q.prompt}</h2>
       {tip && !mine && <p className="muted small">{tip}</p>}
       {q.authorId && !mine && s.players[q.authorId] && <p className="small author-line">📬 Question proposée par <b>{s.players[q.authorId]!.name}</b></p>}
@@ -293,8 +293,8 @@ function RevealView({ s, me, onRate }: { s: PublicState; me: Player; onRate: (n:
   return (
     <>
       <QHead s={s} right={<span className="eyebrow">Réponse révélée</span>} />
-      <div className={`reveal-top${["hunt", "race"].includes(q.type) ? " solo" : ""}`}>
-        {!["hunt", "race"].includes(q.type) && <Visual q={q} small tag={q.type === "music" ? "Matt · en direct" : undefined} />}
+      <div className={`reveal-top${["hunt", "race", "kart"].includes(q.type) ? " solo" : ""}`}>
+        {!["hunt", "race", "kart"].includes(q.type) && <Visual q={q} small tag={q.type === "music" ? "Matt · en direct" : undefined} />}
         <div className="verdict-box">
           <h2 className={`verdict${ok ? " ok" : ""}`}>{title}</h2>
           <div className={`gain${(pts ?? 0) < 0 ? " neg" : !pts ? " zero" : ""}`}>{signed(pts ?? 0)} pts</div>

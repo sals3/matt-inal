@@ -3,6 +3,7 @@ import { shuffleChoices } from "./game";
 import { scoreQuestion } from "./scoring";
 import { SCENES } from "./scenes";
 import { LEVELS, makeCourse, RACE, raceLength } from "./race";
+import { cleanQuestion } from "./questions";
 import { nameKey, spotHit, type Question } from "./shared";
 
 test("pseudos sosies : même clé", () => {
@@ -100,4 +101,13 @@ test("course : arrivée 1 000 + vitesse + podium ; sinon une part de 700 selon l
   expect(r.points.d).toBe(175 + 100);
   expect(r.detail.a).toContain("1er");
   expect(r.detail.c).toContain("Croqué");
+});
+
+const opts = { isPlayer: () => false, hasScene: () => false };
+test("kart : piste, tours et chrono nettoyés", () => {
+  const q = cleanQuestion({ id: "k1", type: "kart", prompt: "GP", timeLimit: 999, data: { track: "lune", laps: 9, bots: false, sudden: true, stake: true } }, opts)!;
+  expect(q.timeLimit).toBe(240);
+  expect(q.data).toEqual({ track: "cafeteria", laps: 4, bots: false });
+  expect(cleanQuestion({ id: "k2", type: "kart", timeLimit: 30, data: { track: "cabane", laps: 0 } }, opts)!.data).toEqual({ track: "cabane", laps: 1, bots: true });
+  expect(cleanQuestion({ id: "m", type: "mc", timeLimit: 999, data: {} }, opts)!.timeLimit).toBe(120);
 });

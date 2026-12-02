@@ -114,6 +114,7 @@ export class Game {
       applause: this.phase === "reveal" && q?.type === "music" ? this.applause : null,
       hunt: Object.fromEntries([...this.hunts].map(([id, h]) => [id, h.found.length])),
       race: Object.fromEntries([...this.races].map(([id, r]) => [id, { d: Math.round(r.d), lives: r.lives, done: r.done, place: r.place }])),
+      kart: null,
       presence: [...this.presence.values()].map((p) => p.player),
       reveal: this.phase === "reveal" ? this.reveal : null,
       totals: this.totals,
@@ -203,6 +204,7 @@ export class Game {
     if (this.answers.has(player.id)) return "Ta réponse est déjà verrouillée.";
     if (q.type === "hunt") return "Clique dans le décor pour trouver les objets.";
     if (q.type === "race") return "Nage jusqu'à l'arrivée!";
+    if (q.type === "kart") return "Pilote jusqu'à l'arrivée!";
     const at = Date.now() - this.startedAt;
     if (at > q.timeLimit * 1000 + GRACE_MS) return "Le temps est écoulé.";
     const v = validAnswer(q, value);
@@ -408,6 +410,7 @@ export class Game {
     if (q.type === "music") return "Pas de coup de main au Mercredi musical : c'est entre toi et ton oreille.";
     if (q.type === "hunt") return "Pas de coup de main à la chasse : chacun ses lunettes!";
     if (q.type === "race") return "Pas de coup de main dans la course : chacun ses nageoires!";
+    if (q.type === "kart") return "Pas de coup de main au Grand Prix : chacun son volant!";
     if (q.authorId === player.id) return "C'est ta question!";
     if (this.answers.has(player.id)) return "Ta réponse est déjà verrouillée.";
     if (this.helpUsed.has(player.id)) return "T'as déjà utilisé ton coup de main dans cette partie.";

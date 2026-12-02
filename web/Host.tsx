@@ -85,7 +85,7 @@ function Host() {
           : s.phase === "reveal" ? (
             <>
               <QHead s={s} right={<span className="eyebrow">Réponse révélée</span>} />
-              <div className={`reveal-top${["hunt", "race"].includes(s.question!.type) ? " solo" : ""}`}>{!["hunt", "race"].includes(s.question!.type) && <Visual q={s.question!} small />}<h2 className="prompt">{s.question!.prompt}</h2></div>
+              <div className={`reveal-top${["hunt", "race", "kart"].includes(s.question!.type) ? " solo" : ""}`}>{!["hunt", "race", "kart"].includes(s.question!.type) && <Visual q={s.question!} small />}<h2 className="prompt">{s.question!.prompt}</h2></div>
               {s.question!.type === "music" && <ApplauseMeter s={s} />}
               <RevealPanel s={s} />
             </>
@@ -133,7 +133,7 @@ function QuestionScreen({ s, offset }: { s: NonNullable<ReturnType<typeof useGam
     <>
       <QHead s={s} right={<Timer left={left} frac={frac} />} />
       <ShellBanner s={s} />
-      {!["hunt", "race"].includes(q.type) && <Visual q={q} zoom={q.type === "zoom" ? 1 + 6 * frac : 1} blur={q.type === "zoom" ? 7 * frac : 0} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
+      {!["hunt", "race", "kart"].includes(q.type) && <Visual q={q} zoom={q.type === "zoom" ? 1 + 6 * frac : 1} blur={q.type === "zoom" ? 7 * frac : 0} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
       <h2 className="prompt big-prompt">{q.prompt}</h2>
       {q.authorId && s.players[q.authorId] && <p className="author-line">📬 Question proposée par <b>{s.players[q.authorId]!.name}</b></p>}
       <PowerLine s={s} />
