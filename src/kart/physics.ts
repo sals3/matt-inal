@@ -99,7 +99,9 @@ export function stepKart(k: KartPhys, inp: Input, dtIn: number, now: number, g: 
 
   // Dérapage : seulement hors toupie, touche tenue, assez vite.
   const steer = spinning ? 0 : (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-  if (spinning || !inp.drift || (k.driftDir !== 0 && k.v <= 5)) {
+  if (spinning) {
+    cancelDrift(k);
+  } else if (!inp.drift || (k.driftDir !== 0 && k.v <= 5)) {
     endDrift(k, now);
   } else if (k.driftDir === 0 && steer !== 0 && k.v > 10) {
     k.driftDir = steer > 0 ? 1 : -1; k.driftMs = 0;
@@ -145,7 +147,7 @@ export function stepKart(k: KartPhys, inp: Input, dtIn: number, now: number, g: 
     const lim = g.def.width / 2 + WALL_OFF - WALL_LIMIT_PAD;
     k.x = c.x + (dx / d) * lim; k.y = c.y + (dy / d) * lim;
     k.v *= -0.3;
-    endDrift(k, now);
+    cancelDrift(k);
     locate(k, g);
     if (k.surf === "wall") { k.x = c.x; k.y = c.y; locate(k, g); } // filet de sécurité
   }
@@ -157,5 +159,10 @@ function endDrift(k: KartPhys, now: number): void {
     if (k.driftMs >= SPARK2_MS) boost(k, now, 1200, 1.3);
     else if (k.driftMs >= SPARK1_MS) boost(k, now, 600, 1.3);
   }
+  k.driftDir = 0; k.driftMs = 0;
+}
+
+// Mur ou toupie : le dérapage est perdu, sans mini-turbo (se faire frapper ne rapporte rien).
+function cancelDrift(k: KartPhys): void {
   k.driftDir = 0; k.driftMs = 0;
 }

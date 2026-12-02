@@ -81,4 +81,23 @@ describe("physique d'un kart", () => {
       }
     }
   });
+  test("une toupie en plein dérapage chargé ne donne pas de mini-turbo", () => {
+    const k = at(10); k.v = 25; run(k, { up: true, left: true, drift: true }, 2);
+    expect(k.driftMs).toBeGreaterThanOrEqual(1800);
+    const before = k.boostUntil; k.spinUntil = 5000;
+    run(k, { up: true, left: true, drift: true }, 1 / 60, "lunch", 2000);
+    expect(k.boostUntil).toBe(before); expect(k.driftDir).toBe(0);
+  });
+  test("un mur en plein dérapage chargé ne donne pas de mini-turbo", () => {
+    const k = at(10); k.v = 25; run(k, { up: true, left: true, drift: true }, 2);
+    expect(k.driftMs).toBeGreaterThanOrEqual(1800);
+    const before = k.boostUntil;
+    const p = pointAt(g, 100, g.def.width / 2 + 15.4); k.x = p.x; k.y = p.y; k.a = p.a - Math.PI / 2; k.v = 20; k.hint = 0;
+    let hit = false;
+    for (let i = 0; i < 30 && !hit; i++) {
+      stepKart(k, { up: true, down: false, left: true, right: false, drift: true }, 1 / 60, 2000 + i * 16.7, g, "lunch");
+      hit = k.v < 0;
+    }
+    expect(hit).toBe(true); expect(k.boostUntil).toBe(before); expect(k.driftDir).toBe(0);
+  });
 });
