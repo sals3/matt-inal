@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom, wallDist } from "./kart/track";
 import { FX, KARTS, kartFx, newKart, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
 import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type KartRun, type LapState } from "./kart/rules";
-import { SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
+import { applyHit, applyOwnItem, OWN_SHOT_GRACE_MS, SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
+import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import type { ItemKind, KartEvent, KartId, Player, QData, Question, ServerMsg, Shot } from "./shared";
 
@@ -185,6 +186,57 @@ describe("objets", () => {
     const sim = initShot(shot, g);
     for (let i = 0; i < 240 && Math.hypot(sim.x - t.x, sim.y - t.y) > SHOT.hitRadius; i++) stepShot(sim, shot, 1 / 60, g, t);
     expect(Math.hypot(sim.x - t.x, sim.y - t.y)).toBeLessThanOrEqual(SHOT.hitRadius);
+  });
+});
+
+describe("effets des objets (purs)", () => {
+  const fresh = () => newKart({ x: 0, y: 0, a: 0 });
+  test("applyOwnItem : piment et trio → turbo ×1,4 ; laitue → bouclier ; sucre → étoile ; le reste rien", () => {
+    for (const item of ["chili", "chili3"] as const) {
+      const k = fresh(); applyOwnItem(k, item, 1000);
+      expect(k.boostUntil).toBe(2500); expect(k.boostMul).toBe(1.4);
+    }
+    const l = fresh(); applyOwnItem(l, "lettuce", 1000); expect(l.shield).toBe(true);
+    const s = fresh(); applyOwnItem(s, "sugar", 1000); expect(s.starUntil).toBe(1000 + SHOT.sugarMs);
+    for (const item of ["meatball", "sprout", "syrup", "mustard", "pie"] as const) expect(fresh()).toEqual((() => { const k = fresh(); applyOwnItem(k, item, 1000); return k; })());
+  });
+  test("applyHit : toupie, collant, moutarde sans effet physique, bouclier consommé, étoile immunisée", () => {
+    for (const kind of ["meatball", "sprout", "pie", "sugar"] as const) {
+      const k = fresh(); expect(applyHit(k, kind, 1000)).toBe(true); expect(k.spinUntil).toBe(1000 + SHOT.spinMs);
+    }
+    const sy = fresh(); expect(applyHit(sy, "syrup", 1000)).toBe(true); expect(sy.stickyUntil).toBe(1000 + SHOT.stickyMs); expect(sy.spinUntil).toBe(0);
+    const mu = fresh(); expect(applyHit(mu, "mustard", 1000)).toBe(true); expect(mu).toEqual(fresh());
+    const sh = fresh(); sh.shield = true;
+    expect(applyHit(sh, "meatball", 1000)).toBe(false); expect(sh.shield).toBe(false); expect(sh.spinUntil).toBe(0);
+    expect(applyHit(sh, "meatball", 1000)).toBe(true);
+    const st = fresh(); st.starUntil = 2000; st.shield = true;
+    expect(applyHit(st, "meatball", 1500)).toBe(false); expect(st.shield).toBe(true); expect(st.spinUntil).toBe(0);
+    expect(applyHit(st, "meatball", 2000)).toBe(false);   // le bouclier prend alors le coup
+    expect(applyHit(st, "meatball", 2000)).toBe(true);
+  });
+  test("délai de grâce d'un tir sur son propre lanceur", () => { expect(OWN_SHOT_GRACE_MS).toBeGreaterThanOrEqual(400); expect(OWN_SHOT_GRACE_MS).toBeLessThanOrEqual(800); });
+});
+
+describe("les bots", () => {
+  test("un nom original par pilote", () => {
+    const names = Object.values(BOT_NAMES);
+    expect(Object.keys(BOT_NAMES).sort()).toEqual(["beigne", "brocoli", "croissant", "hotdog", "pizza", "poutine", "sushi", "taco"]);
+    expect(new Set(names).size).toBe(8);
+    expect(BOT_NAMES.brocoli).toBe("Robo-Brocoli");
+  });
+  test.each(["cafeteria", "cabane"] as const)("un bot fait un tour de %s en moins de 55 s sans rester coincé", (id) => {
+    const g = trackGeom(id);
+    for (const kart of ["chariot", "lunch", "toaster"] as const) {
+      const c = gridSlot(g, 0), bot = newBot("bot:1", "taco", kart, c, 0.9, 0), rand = () => 0.5;
+      let st = advanceLap(startLap(), project(g, c.x, c.y).s, g, 2), slow = 0, t = 0;
+      for (; t < 55_000 && st.lap < 2; t += 1000 / 60) {
+        stepBot(bot, g, 1 / 60, t, NaN, progress(st, g), rand);
+        st = advanceLap(st, bot.k.s, g, 2);
+        slow = t > 2000 && bot.k.v < 3 ? slow + 1000 / 60 : 0;
+        expect(slow).toBeLessThan(3000);
+      }
+      expect(st.lap).toBe(2);
+    }
   });
 });
 
@@ -866,5 +918,113 @@ describe("la course côté serveur", () => {
       { t: "kev", ev: { k: "hit", by: "b", to: "a", item: "sugar" } },
       { t: "toast", msg: "🍬 B a eu A!" },
     ]);
+  });
+  /* ----- Bots ----- */
+
+  /** Course avec bots (7 bots + les humains), au feu vert, grille fixée. */
+  function withBots(ids: string[], data: Partial<QData> = {}) {
+    const k = setup(ids, data);
+    readyAll(k, ids);
+    k.clock.t = k.race.publicState().go;
+    k.race.tick();
+    return k;
+  }
+  type Priv = { racers: Map<string, { item: ItemKind | null; n: number; fx: number; x: number; y: number; a: number }>; bots: Map<string, { item: ItemKind | null; useAt: number; k: { shield: boolean; starUntil: number } }> };
+  const priv = (k: Setup) => k.race as unknown as Priv;
+  const tickFor = (k: Setup, ms: number, step = 1000 / 30) => { for (const end = k.clock.t + ms; k.clock.t < end;) { k.clock.t = Math.min(end, k.clock.t + step); k.race.tick(); } };
+
+  test("course de 1 tour, 7 bots et 1 humain immobile : les 7 bots arrivent, la course continue jusqu'à l'arrivée de l'humain", () => {
+    const k = withBots(["a"], { laps: 1 });
+    expect(k.race.publicState().order).toHaveLength(8);
+    let t = 0;
+    for (; t < 150_000 && k.race.publicState().finished.length < 7; t += 1000 / 30) tickFor(k, 1000 / 30);
+    const st = k.race.publicState();
+    expect(st.finished.map((f) => f.place)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(st.finished.every((f) => st.entries[f.id]!.bot)).toBe(true);
+    expect(t).toBeLessThan(150_000);
+    expect(k.log.finishes).toHaveLength(0);              // un bot n'est pas un joueur
+    expect(st.endAt).toBeNull(); expect(k.log.ends).toBe(0);
+    tickFor(k, 40_000);                                  // l'humain n'a pas bougé : pas de fin
+    expect(k.race.publicState().endAt).toBeNull(); expect(k.log.ends).toBe(0);
+    drive(k, ["a"], () => k.log.ends > 0);
+    expect(k.log.finishes.map((f) => f.id)).toEqual(["a"]);
+    expect(k.log.ends).toBe(1);
+    expect(k.race.publicState().finished).toHaveLength(8);
+    expect(k.race.publicState().finished.at(-1)!.id).toBe("a");
+  });
+
+  test("un tir qui touche un bot : gone avec hit, hit, toast, le bot tourne sur lui-même", () => {
+    const k = withBots(["a"]);
+    priv(k).racers.get("a")!.item = "meatball"; priv(k).racers.get("a")!.n = 1;
+    const from = k.log.msgs.length;
+    expect(k.race.use("a", false)).toBeNull();
+    const shot = shotOf(kevs(k, from)[0]);
+    let hit: KartEvent | undefined;
+    for (let i = 0; i < 12 && !hit; i++) { tickFor(k, 1000 / 30); hit = kevs(k, from).find((e) => e.k === "gone"); }
+    if (hit?.k !== "gone") throw new Error("gone attendu");
+    expect(hit.id).toBe(shot.id);
+    const bot = hit.hit!;
+    expect(k.race.publicState().entries[bot]!.bot).toBeString();
+    expect(kevs(k, from)).toContainEqual({ k: "hit", by: "a", to: bot, item: "meatball" });
+    expect(k.log.msgs).toContainEqual({ t: "toast", msg: `🧆 A a eu ${BOT_NAMES[k.race.publicState().entries[bot]!.pilot]}!` });
+    expect(k.race.selfState(bot)!.fx & FX.SPIN).toBe(FX.SPIN);
+    expect(kevs(k, from).filter((e) => e.k === "gone")).toHaveLength(1);
+    tickFor(k, 1000);
+    expect(kevs(k, from).filter((e) => e.k === "hit")).toHaveLength(1);   // une seule fois
+  });
+
+  test("la boulette d'un bot ne le touche pas au départ (délai de grâce), elle part vers l'avant s'il y a un kart à moins de 40 m", () => {
+    const k = withBots(["a"]);
+    const bot = k.race.publicState().order[2]!;           // 3e case : des karts juste devant
+    priv(k).racers.get(bot)!.item = "meatball"; priv(k).racers.get(bot)!.n = 1;
+    priv(k).bots.get(bot)!.useAt = 0;
+    const from = k.log.msgs.length;
+    tickFor(k, 1000 / 30);
+    const shot = shotOf(kevs(k, from).find((e) => e.k === "shot"));
+    expect(shot.owner).toBe(bot);
+    expect(Math.cos(shot.a - priv(k).racers.get(bot)!.a)).toBeGreaterThan(0.9);   // vers l'avant
+    expect(priv(k).racers.get(bot)!.item).toBeNull();
+    tickFor(k, 500);
+    expect(kevs(k, from).filter((e) => e.k === "hit" && e.to === bot)).toHaveLength(0);
+    expect(k.race.selfState(bot)!.fx & FX.SPIN).toBe(0);
+  });
+
+  test("un bot ramasse une boîte (rien en privé), puis s'en sert 2 à 6 s plus tard", () => {
+    const k = withBots(["a"]);
+    const since = new Map<string, number>(), used: number[] = [];   // bot → heure où il a reçu (ou fini de se servir)
+    for (let i = 0; i < 1800 && used.length < 3; i++) {
+      const before = new Map([...priv(k).racers].map(([id, r]) => [id, { item: r.item, n: r.n }]));
+      tickFor(k, 1000 / 30);
+      for (const [id, r] of priv(k).racers) {
+        if (id === "a") continue;
+        const was = before.get(id)!;
+        if (!was.item && r.item) { since.set(id, k.clock.t); expect(priv(k).bots.get(id)!.item).toBe(r.item); }
+        else if (was.item && (r.item !== was.item || r.n < was.n)) { used.push(k.clock.t - since.get(id)!); since.set(id, k.clock.t); }
+      }
+    }
+    const got = since;
+    expect(got.size).toBeGreaterThan(0);
+    expect(used.length).toBeGreaterThan(0);
+    for (const d of used) { expect(d).toBeGreaterThanOrEqual(2000); expect(d).toBeLessThan(6100); }
+    expect(k.log.priv.filter((p) => p.id.startsWith("bot:"))).toHaveLength(0);
+  });
+
+  test("une tourtière qui tombe sur un bot meneur le fait tourner, côté serveur, à l'atterrissage", () => {
+    const k = withBots(["a"]);
+    const leader = k.race.publicState().order[0]!;
+    priv(k).bots.get(leader)!.k.shield = false;
+    priv(k).racers.get("a")!.item = "pie"; priv(k).racers.get("a")!.n = 1;
+    const from = k.log.msgs.length;
+    expect(k.race.use("a", false)).toBeNull();
+    const ev = kevs(k, from)[0]!;
+    if (ev.k !== "pie") throw new Error("tourtière attendue");
+    expect(ev.to).toBe(leader);
+    tickFor(k, ev.land - k.clock.t - 40);
+    expect(kevs(k, from).some((e) => e.k === "hit")).toBe(false);
+    tickFor(k, 80);
+    expect(kevs(k, from)).toContainEqual({ k: "hit", by: "a", to: leader, item: "pie" });
+    expect(k.race.selfState(leader)!.fx & FX.SPIN).toBe(FX.SPIN);
+    tickFor(k, 500);
+    expect(kevs(k, from).filter((e) => e.k === "hit")).toHaveLength(1);
   });
 });

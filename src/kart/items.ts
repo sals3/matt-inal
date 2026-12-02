@@ -1,6 +1,7 @@
 // Les objets : métadonnées, tirage selon le rang, simulation des projectiles.
 // Pur et déterministe : exécuté à l'identique dans chaque navigateur et sur le serveur.
 import type { ItemKind, Shot } from "../shared";
+import { boost, type KartPhys } from "./physics";
 import { pointAt, project, surface, wallDist, type TrackGeom } from "./track";
 
 export const ITEMS: Record<ItemKind, { emoji: string; name: string; desc: string }> = {
@@ -88,4 +89,23 @@ export function stepShot(sim: ShotSim, shot: Shot, dt: number, g: TrackGeom, tar
   if (dot > 0) sim.a = Math.atan2(vy - 2 * dot * ny, vx - 2 * dot * nx);
   sim.hint = project(g, sim.x, sim.y, sim.hint).i;
   if (++sim.bounces >= MAX_BOUNCES) sim.alive = false;
+}
+
+/** Un tir ne touche jamais son propre lanceur pendant ce délai (il part de son nez) : serveur et navigateurs. */
+export const OWN_SHOT_GRACE_MS = 600;
+
+/** L'effet local d'un objet qu'on utilise : piment (et trio, un à la fois), laitue, sucre. Le reste est un tir ou une attaque. */
+export function applyOwnItem(k: KartPhys, item: ItemKind, now: number): void {
+  if (item === "chili" || item === "chili3") boost(k, now, 1500, 1.4);
+  else if (item === "lettuce") k.shield = true;
+  else if (item === "sugar") k.starUntil = now + SHOT.sugarMs;
+}
+
+/** Un coup reçu. Faux : paré (étoile, ou bouclier qui saute) ; vrai : le coup porte (la moutarde n'a pas d'effet physique). */
+export function applyHit(k: KartPhys, kind: ItemKind, now: number): boolean {
+  if (now < k.starUntil) return false;
+  if (k.shield) { k.shield = false; return false; }
+  if (kind === "meatball" || kind === "sprout" || kind === "pie" || kind === "sugar") k.spinUntil = now + SHOT.spinMs;
+  else if (kind === "syrup") k.stickyUntil = now + SHOT.stickyMs;
+  return true;
 }

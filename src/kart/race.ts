@@ -2,8 +2,9 @@
 // Aucune dépendance au jeu ni à la base : tout passe par les rappels de `KartRaceOpts`
 // (testable avec une horloge simulée et `autoTick: false`).
 import type { ItemKind, KartEntry, KartId, KartPublic, KartSnap, PilotId, Player, Question, ServerMsg, Shot, TrackId } from "../shared";
-import { initShot, ITEMS, rollItem, SHOT, SHOT_STEP_MS, stepShot, type ShotSim } from "./items";
-import { FX, KARTS, VMAX_ABS } from "./physics";
+import { BOT_NAMES, BOT_STEP_MS, botWantsToUse, newBot, scheduleUse, stepBot, type Bot } from "./bots";
+import { applyHit, applyOwnItem, initShot, ITEMS, OWN_SHOT_GRACE_MS, rollItem, SHOT, SHOT_STEP_MS, stepShot, type ShotSim } from "./items";
+import { FX, KARTS, kartFx, VMAX_ABS } from "./physics";
 import {
   advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, GRID, GRID_MAX, isFinished, kartLaps, progress, raceFraction, rankIds, startLap,
   type KartRun, type LapState,
@@ -55,7 +56,7 @@ interface LiveShot { shot: Shot; sim: ShotSim; t: number }
  * Un coup sans projectile (moutarde, tourtière, sucre) : les karts visés (`null` : n'importe qui d'autre, pour le sucre)
  * peuvent s'en dire touchés jusqu'à `until`, chacun une seule fois.
  */
-interface Attack { by: string; item: ItemKind; to: string[] | null; until: number; hit: Set<string> }
+interface Attack { by: string; item: ItemKind; to: string[] | null; until: number; hit: Set<string>; land?: number /* tourtière : heure d'atterrissage */ }
 
 const round = (n: number, k: number) => Math.round(n * k) / k;
 
@@ -87,6 +88,9 @@ export class KartRace {
   private shots = new Map<string, LiveShot>();
   private shotSeq = 0;
   private attacks: Attack[] = [];
+  /** Les pilotes de l'ordinateur (leur Racer fait foi pour la position et la main) et l'heure simulée jusqu'où ils ont roulé. */
+  private bots = new Map<string, Bot>();
+  private botAt = 0;
   /** Atterrissage de la dernière tourtière lancée : une seule dans les airs à la fois. */
   private pieLand = 0;
   private ticks = 0;
@@ -173,6 +177,11 @@ export class KartRace {
     if (!r) return "Tu regardes cette course-là.";
     if (now < this.go) return "Attends le feu vert!";
     this.fresh(r, now);
+    return this.take(r, i, now);
+  }
+
+  /** Les règles d'une boîte, pour un humain comme pour un bot : le tirage dépend du rang courant. */
+  private take(r: Racer, i: number, now: number): string | null {
     if (r.finishedAt !== undefined) return "Ta course est finie!";
     const b: TrackGeom["boxes"][number] | undefined = Number.isInteger(i) ? this.g.boxes[i] : undefined;
     if (!b) return "Cette boîte-là n'existe pas.";
@@ -180,9 +189,10 @@ export class KartRace {
     if (r.item) return "T'as déjà un objet!";
     if (now - (r.boxAt.get(i) ?? -Infinity) < BOX_AGAIN_MS) return "Cette boîte-là est vide pour l'instant.";
     r.boxAt.set(i, now);
-    r.item = rollItem(this.places().get(id)!, this.order.length, this.o.rand, now < this.pieLand);
+    r.item = rollItem(this.places().get(r.id)!, this.order.length, this.o.rand, now < this.pieLand);
     r.n = r.item === "chili3" ? 3 : 1;
-    this.o.publishTo(id, this.itemMsg(r));
+    this.hand(r, now);
+    if (!r.bot) this.o.publishTo(r.id, this.itemMsg(r));
     return null;
   }
 
@@ -195,12 +205,27 @@ export class KartRace {
     if (!r) return "Tu regardes cette course-là.";
     this.fresh(r, now);
     if (r.finishedAt !== undefined) return "Ta course est finie!";
-    const item = r.item;
-    if (!item) return "T'as rien dans les mains!";
+    if (!r.item) return "T'as rien dans les mains!";
+    this.spend(r, back, now);
+    return null;
+  }
+
+  /** Une utilisation de l'objet en main (humain ou bot) : l'effet, puis la main renvoyée en privé à l'humain. */
+  private spend(r: Racer, back: boolean, now: number): void {
+    const item = r.item!;
     if (--r.n <= 0) r.item = null;
     this.launch(r, item, back, now);
-    this.o.publishTo(id, this.itemMsg(r));
-    return null;
+    const bot = this.bots.get(r.id);
+    if (bot) applyOwnItem(bot.k, item, now); else this.o.publishTo(r.id, this.itemMsg(r));
+    this.hand(r, now);
+  }
+
+  /** Le miroir de la main d'un bot suit toujours celle du Racer ; chaque nouvelle main (ou le piment suivant d'un trio) a son heure d'emploi. */
+  private hand(r: Racer, now: number): void {
+    const bot = this.bots.get(r.id);
+    if (!bot) return;
+    bot.item = r.item;
+    if (r.item) scheduleUse(bot, now, this.o.rand);
   }
 
   /**
@@ -233,7 +258,10 @@ export class KartRace {
     const now = this.o.now();
     this.sync(now);
     for (const r of this.racers.values()) this.fresh(r, now);
+    this.stepBots(now);
+    this.botItems(now);
     this.stepShots(now);
+    this.landPies(now);
     if (this.attacks.length) this.attacks = this.attacks.filter((a) => now <= a.until);
     if (this.gridFixed && ++this.ticks % 2 === 0) this.o.publish({ t: "karts", at: now, k: this.snaps() });
     if (this.endAt !== null && now >= this.endAt) this.end();
@@ -321,20 +349,25 @@ export class KartRace {
     for (const id of [...this.entries.keys()]) if (!humans.includes(id)) this.entries.delete(id);   // de trop : spectateur
     const taken = new Set(humans.map((id) => this.entries.get(id)!.pilot));
     const free = shuffle(PILOTS.filter((x) => !taken.has(x)), rand);
-    const bots = Array.from({ length: q.data.bots === false ? 0 : Math.max(0, GRID - humans.length) }, (_, k) => {
+    const botIds = Array.from({ length: q.data.bots === false ? 0 : Math.max(0, GRID - humans.length) }, (_, k) => {
       const id = `bot:${k + 1}`, pilot = free[k] ?? pickOne(PILOTS, rand);
-      this.entries.set(id, { pilot, kart: pickOne(KART_IDS, rand), ready: true, bot: pilot });   // tâche 9 : vrais noms
+      this.entries.set(id, { pilot, kart: pickOne(KART_IDS, rand), ready: true, bot: BOT_NAMES[pilot] });
       return id;
     });
-    this.order = [...bots, ...humans];
+    this.order = [...botIds, ...humans];
     this.order.forEach((id, slot) => {
       const c = gridSlot(this.g, slot), p = project(this.g, c.x, c.y);
       this.racers.set(id, {
-        id, bot: slot < bots.length, x: c.x, y: c.y, a: c.a, v: 0, fx: 0,
+        id, bot: slot < botIds.length, x: c.x, y: c.y, a: c.a, v: 0, fx: 0,
         at: this.go, hint: p.i, lap: advanceLap(startLap(), p.s, this.g, this.laps),
         item: null, n: 0, boxAt: new Map(),
       });
     });
+    for (const id of botIds) {
+      const r = this.racers.get(id)!, e = this.entries.get(id)!;
+      this.bots.set(id, newBot(id, e.pilot, e.kart, r, 0.9 + rand() * 0.08, (rand() - 0.5) * 5));
+    }
+    this.botAt = this.go;
     this.o.onChange();
   }
 
@@ -402,7 +435,7 @@ export class KartRace {
       if (to === undefined) return;
       const land = now + SHOT.pieMs;
       this.pieLand = Math.max(this.pieLand, land);
-      this.attacks.push({ by: r.id, item, to: [to], until: land + HIT_SLACK_MS, hit: new Set() });
+      this.attacks.push({ by: r.id, item, to: [to], until: land + HIT_SLACK_MS, hit: new Set(), land });
       this.o.publish({ t: "kev", ev: { k: "pie", from: r.id, to, land } });
     } else if (item === "sugar") {              // effet local, mais ceux qu'il bouscule s'en disent touchés
       this.attacks.push({ by: r.id, item, to: null, until: now + SHOT.sugarMs + HIT_SLACK_MS, hit: new Set() });
@@ -434,10 +467,80 @@ export class KartRace {
       while (s.sim.alive && this.shots.has(id) && now - s.t >= SHOT_STEP_MS) {
         stepShot(s.sim, s.shot, SHOT_STEP_MS / 1000, this.g, s.shot.target === undefined ? undefined : this.racers.get(s.shot.target));
         s.t += SHOT_STEP_MS;
-        // Tâche 9 : les coups sur les bots se détectent ici, à chaque pas (SHOT.hitRadius) → removeShot + strike ;
-        // un tir retiré de `shots` n'avance plus (condition de la boucle) et n'aura pas de deuxième gone.
+        this.shotOnBots(s, now);   // retiré s'il touche : la condition de la boucle l'arrête, pas de deuxième gone
       }
       if (!s.sim.alive && this.shots.has(id)) this.removeShot(id);
+    }
+  }
+
+  /**
+   * Un tir qui touche un bot (même rayon que dans les navigateurs, sauf son lanceur pendant le délai de grâce) est toujours
+   * consommé ; il ne compte que si le coup porte (ni étoile ni bouclier).
+   */
+  private shotOnBots(s: LiveShot, now: number): void {
+    for (const r of this.racers.values()) {
+      if (!r.bot || r.finishedAt !== undefined) continue;
+      if (s.shot.owner === r.id && s.sim.age < OWN_SHOT_GRACE_MS) continue;
+      if (Math.hypot(s.sim.x - r.x, s.sim.y - r.y) > SHOT.hitRadius) continue;
+      if (this.hitBot(r, s.shot.kind, now)) { this.removeShot(s.shot.id, r.id); this.strike(s.shot.owner, r.id, s.shot.kind); }
+      else this.removeShot(s.shot.id);
+      return;
+    }
+  }
+
+  private hitBot(r: Racer, kind: ItemKind, now: number): boolean {
+    const bot = this.bots.get(r.id)!, landed = applyHit(bot.k, kind, now);
+    r.fx = kartFx(bot.k, now);
+    return landed;
+  }
+
+  /** Les tourtières qui tombent sur un bot : l'effet et le coup se règlent ici, au moment de l'atterrissage. */
+  private landPies(now: number): void {
+    for (const a of this.attacks) {
+      const to = a.land !== undefined && now >= a.land ? a.to?.[0] : undefined;
+      if (to === undefined || a.hit.has(to)) continue;
+      const r = this.racers.get(to);
+      if (!r?.bot || r.finishedAt !== undefined) continue;
+      a.hit.add(to);
+      if (this.hitBot(r, "pie", now)) this.strike(a.by, to, "pie");
+    }
+  }
+
+  /** Fait rouler les bots à pas fixe (BOT_STEP_MS) jusqu'à `now` ; le reste attend le prochain tic. Immobiles avant le feu vert. */
+  private stepBots(now: number): void {
+    if (!this.gridFixed || now < this.go || !this.bots.size) return;
+    const humans = [...this.racers.values()].filter((r) => !r.bot && r.finishedAt === undefined && !this.gone.has(r.id));
+    const lead = humans.length ? Math.max(...humans.map((r) => progress(r.lap, this.g))) : NaN;
+    while (now - this.botAt >= BOT_STEP_MS) {
+      this.botAt += BOT_STEP_MS;
+      for (const [id, bot] of this.bots) {
+        const r = this.racers.get(id)!;
+        stepBot(bot, this.g, BOT_STEP_MS / 1000, this.botAt, lead, progress(r.lap, this.g), this.o.rand);
+        const k = bot.k;
+        Object.assign(r, { x: k.x, y: k.y, a: k.a, v: k.v, hint: k.hint, fx: kartFx(k, this.botAt), at: this.botAt, lap: advanceLap(r.lap, k.s, this.g, this.laps) });
+        if (r.finishedAt === undefined && isFinished(r.lap, this.laps)) this.finish(r, this.botAt);
+      }
+    }
+  }
+
+  /** Boîtes et objets des bots : mêmes règles que les humains (`take`, `spend`), jamais de message privé. Les arrivés ne jouent plus. */
+  private botItems(now: number): void {
+    if (!this.gridFixed || now < this.go) return;
+    for (const [id, bot] of this.bots) {
+      const r = this.racers.get(id)!;
+      if (r.finishedAt !== undefined) continue;
+      if (!r.item) {
+        for (let i = 0; i < this.g.boxes.length && !r.item; i++) {
+          const b = this.g.boxes[i]!;
+          if (Math.hypot(b.x - r.x, b.y - r.y) <= BOX_REACH) this.take(r, i, now);
+        }
+      }
+      bot.item = r.item;   // le Racer fait foi
+      if (!r.item || now < bot.useAt) continue;
+      const rank = this.ranking().filter((x) => this.racers.get(x)!.finishedAt === undefined), me = rank.indexOf(id);
+      const snapOf = (x: string | undefined) => (x === undefined ? null : this.snap(this.racers.get(x)!, 0));
+      const w = botWantsToUse(bot, snapOf(rank[me - 1]), snapOf(rank[me + 1]), now, this.o.rand);
+      if (w.use) this.spend(r, w.back, now);
     }
   }
 
