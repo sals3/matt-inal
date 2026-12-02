@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom } from "./kart/track";
 import { FX, KARTS, kartFx, newKart, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
 import { advanceLap, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type LapState } from "./kart/rules";
-import type { KartId } from "./shared";
+import { SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
+import type { KartId, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
   const g = trackGeom(id);
@@ -138,5 +139,34 @@ describe("tours et classement", () => {
     expect(isFinished(st, 2)).toBe(true); expect(isFinished(st, 3)).toBe(false);
     expect(raceFraction(startLap(), g, 3)).toBe(0); expect(raceFraction(st, g, 2)).toBe(1);
     expect(kartLaps({ data: {} as never })).toBe(3); expect(kartLaps({ data: { laps: 9 } as never })).toBe(4);
+  });
+});
+
+describe("objets", () => {
+  test("le premier n'a jamais d'objet de remontée", () => {
+    for (let r = 0; r < 1; r += 0.01) expect(["chili", "meatball", "syrup", "lettuce"]).toContain(rollItem(1, 8, () => r));
+  });
+  test("le dernier peut avoir la tourtière, pas si une vole déjà", () => {
+    const all = new Set(Array.from({ length: 100 }, (_, i) => rollItem(8, 8, () => i / 100)));
+    expect(all.has("pie")).toBe(true); expect(all.has("sugar")).toBe(true);
+    expect(new Set(Array.from({ length: 100 }, (_, i) => rollItem(8, 8, () => i / 100, true))).has("pie")).toBe(false);
+  });
+  test("le 6e sur 8 n'a pas la tourtière", () => {
+    expect(new Set(Array.from({ length: 100 }, (_, i) => rollItem(6, 8, () => i / 100))).has("pie")).toBe(false);
+  });
+  test("seul en course : table de tête", () => { expect(itemTier(1, 1)).toBe("head"); });
+  test("la boulette roule tout droit puis rebondit sur le mur sans sortir", () => {
+    const g = trackGeom("cafeteria"); const p = pointAt(g, 50);
+    const shot: Shot = { id: "s", kind: "meatball", owner: "a", x: p.x, y: p.y, a: p.a + 1.2, at: 0 };
+    const sim = initShot(shot, g);
+    for (let i = 0; i < 120; i++) { stepShot(sim, shot, 1 / 60, g); expect(surface(g, project(g, sim.x, sim.y, sim.hint).off)).not.toBe("wall"); }
+    expect(sim.bounces).toBeGreaterThan(0);
+  });
+  test("le chou rattrape sa cible", () => {
+    const g = trackGeom("cafeteria"); const p = pointAt(g, 50), t = pointAt(g, 140, 3);
+    const shot: Shot = { id: "c", kind: "sprout", owner: "a", x: p.x, y: p.y, a: p.a, at: 0, target: "b" };
+    const sim = initShot(shot, g);
+    for (let i = 0; i < 240 && Math.hypot(sim.x - t.x, sim.y - t.y) > SHOT.hitRadius; i++) stepShot(sim, shot, 1 / 60, g, t);
+    expect(Math.hypot(sim.x - t.x, sim.y - t.y)).toBeLessThanOrEqual(SHOT.hitRadius);
   });
 });

@@ -1,0 +1,86 @@
+// Les objets : métadonnées, tirage selon le rang, simulation des projectiles.
+// Pur et déterministe : exécuté à l'identique dans chaque navigateur et sur le serveur.
+import type { ItemKind, Shot } from "../shared";
+import { pointAt, project, surface, type TrackGeom } from "./track";
+
+export const ITEMS: Record<ItemKind, { emoji: string; name: string; desc: string }> = {
+  chili: { emoji: "🌶️", name: "Piment fort", desc: "Un bon coup de feu : turbo court." },
+  chili3: { emoji: "🌶️", name: "Trio de piments", desc: "Trois turbos à utiliser un à un." },
+  meatball: { emoji: "🧆", name: "Boulette de viande", desc: "Roule tout droit et rebondit sur les murs." },
+  sprout: { emoji: "🥬", name: "Chou de Bruxelles chercheur", desc: "Suit la piste, puis fonce sur un rival proche." },
+  syrup: { emoji: "🍁", name: "Flaque de sirop d'érable", desc: "Colle ceux qui roulent dedans." },
+  mustard: { emoji: "🌭", name: "Giclée de moutarde", desc: "Aveugle les karts devant toi." },
+  lettuce: { emoji: "🥗", name: "Bouclier de laitue", desc: "Te protège du prochain coup." },
+  sugar: { emoji: "🍬", name: "Rush de sucre", desc: "Un long turbo pour remonter." },
+  pie: { emoji: "🥧", name: "Tourtière volante", desc: "Vole jusqu'au meneur et lui tombe dessus." },
+};
+
+export const SHOT = { meatballSpeed: 55, sproutSpeed: 48, meatballMs: 8000, syrupMs: 40_000, hitRadius: 2.2, pieMs: 2500, mustardMs: 3000, sugarMs: 6000, spinMs: 1200, stickyMs: 1500 };
+
+export function itemTier(rank: number, total: number): "head" | "middle" | "back" {
+  if (total <= 1) return "head";
+  const f = (rank - 1) / (total - 1);
+  return f < 0.25 ? "head" : f <= 0.75 ? "middle" : "back";
+}
+
+const TABLES: Record<"head" | "middle" | "back", [ItemKind, number][]> = {
+  head: [["chili", 25], ["meatball", 30], ["syrup", 25], ["lettuce", 20]],
+  middle: [["chili", 15], ["chili3", 15], ["meatball", 20], ["sprout", 15], ["syrup", 10], ["mustard", 15], ["lettuce", 10]],
+  back: [["chili3", 25], ["sprout", 20], ["mustard", 15], ["sugar", 25], ["chili", 5], ["pie", 10]],
+};
+
+export function rollItem(rank: number, total: number, rand: () => number, pieFlying = false): ItemKind {
+  const canPie = !pieFlying && rank >= total - 1;
+  const table = TABLES[itemTier(rank, total)].map(([k, w]) => [canPie || k !== "pie" ? k : "chili3", w] as [ItemKind, number]);
+  const sum = table.reduce((a, [, w]) => a + w, 0);
+  let r = rand() * sum;
+  for (const [k, w] of table) { if (r < w) return k; r -= w; }
+  return table[table.length - 1]![0];
+}
+
+export interface ShotSim { x: number; y: number; a: number; hint: number; alive: boolean; bounces: number; age: number /* ms */ }
+
+const MAX_BOUNCES = 3;
+const WALL_LIMIT_PAD = 0.05;
+const WALL_OFF = 14;        // largeur du hors-piste : le mur commence à w/2 + 14 (voir `surface` dans track.ts)
+const SPROUT_SIGHT = 30;   // m : en deçà, le chou fonce sur sa cible
+const SPROUT_LOOK = 12;    // m : visée devant sur la ligne centrale
+
+export function initShot(shot: Shot, g: TrackGeom): ShotSim {
+  return { x: shot.x, y: shot.y, a: shot.a, hint: project(g, shot.x, shot.y).i, alive: true, bounces: 0, age: 0 };
+}
+
+export function stepShot(sim: ShotSim, shot: Shot, dt: number, g: TrackGeom, targetPos?: { x: number; y: number }): void {
+  if (!sim.alive) return;
+  sim.age += dt * 1000;
+  if (shot.kind === "syrup") { if (sim.age >= SHOT.syrupMs) sim.alive = false; return; }
+  if (sim.age >= SHOT.meatballMs) { sim.alive = false; return; }
+
+  const pr = project(g, sim.x, sim.y, sim.hint);
+  sim.hint = pr.i;
+  if (shot.kind === "sprout") {
+    let tx: number, ty: number;
+    if (targetPos && Math.hypot(targetPos.x - sim.x, targetPos.y - sim.y) < SPROUT_SIGHT) { tx = targetPos.x; ty = targetPos.y; }
+    else { const q = pointAt(g, pr.s + SPROUT_LOOK, 0); tx = q.x; ty = q.y; }
+    sim.a = Math.atan2(ty - sim.y, tx - sim.x);
+  }
+  const speed = shot.kind === "meatball" ? SHOT.meatballSpeed : SHOT.sproutSpeed;
+  sim.x += Math.cos(sim.a) * speed * dt;
+  sim.y += Math.sin(sim.a) * speed * dt;
+
+  if (shot.kind !== "meatball") return;
+  const q = project(g, sim.x, sim.y, sim.hint);
+  sim.hint = q.i;
+  if (surface(g, q.off) !== "wall") return;
+  // Réflexion par rapport à la normale du mur, prise le long de la droite qui relie le point à la ligne
+  // centrale (indépendant du signe de `off`, voir physics.ts).
+  const c = pointAt(g, q.s, 0);
+  const dx = sim.x - c.x, dy = sim.y - c.y, d = Math.hypot(dx, dy) || 1;
+  const nx = dx / d, ny = dy / d;
+  const lim = g.def.width / 2 + WALL_OFF - WALL_LIMIT_PAD;
+  sim.x = c.x + nx * lim; sim.y = c.y + ny * lim;
+  const vx = Math.cos(sim.a), vy = Math.sin(sim.a), dot = vx * nx + vy * ny;
+  if (dot > 0) sim.a = Math.atan2(vy - 2 * dot * ny, vx - 2 * dot * nx);
+  sim.hint = project(g, sim.x, sim.y, sim.hint).i;
+  if (++sim.bounces >= MAX_BOUNCES) sim.alive = false;
+}
