@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom } from "./kart/track";
 import { FX, KARTS, kartFx, newKart, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
+import { advanceLap, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type LapState } from "./kart/rules";
 import type { KartId } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
@@ -99,5 +100,28 @@ describe("physique d'un kart", () => {
       hit = k.v < 0;
     }
     expect(hit).toBe(true); expect(k.boostUntil).toBe(before); expect(k.driftDir).toBe(0);
+  });
+});
+
+describe("tours et classement", () => {
+  const g = trackGeom("cabane");
+  const drive = (st: LapState, from: number, to: number, step = 5) => { for (let s = from; s <= to; s += step) st = advanceLap(st, ((s % g.len) + g.len) % g.len, g); return st; };
+  test("un tour complet vers l'avant fait passer au tour 2", () => { expect(drive(startLap(), g.len - 20, g.len * 2 + 10).lap).toBe(2); });
+  test("reculer à travers la ligne ne compte pas", () => { let st = drive(startLap(), g.len - 20, g.len + 20); st = advanceLap(st, g.len - 10, g); expect(st.lap).toBe(1); });
+  test("couper la piste (sauter des points de passage) ne compte pas", () => {
+    let st = drive(startLap(), g.len - 20, g.len + g.cps[2]! + 5);
+    st = advanceLap(st, g.cps[6]! + 2, g); st = drive(st, g.cps[6]! + 2, g.len + 10);
+    expect(st.lap).toBe(1);
+  });
+  test("progression négative sur la grille, puis croissante", () => { const st = advanceLap(startLap(), g.len - 15, g); expect(progress(st, g)).toBeCloseTo(-15, 0); });
+  test("classement : arrivés d'abord, puis progression", () => {
+    expect(rankIds([{ id: "a", prog: 900 }, { id: "b", prog: 2000, finishedAt: 50 }, { id: "c", prog: 2000, finishedAt: 40 }, { id: "d", prog: 1200 }])).toEqual(["c", "b", "d", "a"]);
+  });
+  test("fenêtre du bonus vitesse : depuis le feu vert", () => { expect(kartWindowMs({ timeLimit: 180 })).toBe(156_000); });
+  test("arrivée après le nombre de tours, fraction bornée, tours bornés", () => {
+    const st = drive(startLap(), g.len - 20, g.len * 3 + 10);
+    expect(isFinished(st, 2)).toBe(true); expect(isFinished(st, 3)).toBe(false);
+    expect(raceFraction(startLap(), g, 3)).toBe(0); expect(raceFraction(st, g, 2)).toBe(1);
+    expect(kartLaps({ data: {} as never })).toBe(3); expect(kartLaps({ data: { laps: 9 } as never })).toBe(4);
   });
 });
