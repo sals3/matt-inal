@@ -58,7 +58,7 @@ Unités : mètres, secondes pour la physique, millisecondes (horloge serveur) po
 
 ---
 
-### Tâche 1 : le type `kart` dans les données partagées
+### Task 1: le type `kart` dans les données partagées
 
 **Fichiers :** Modifier `src/shared.ts`, `src/server.ts` (`cleanQuestion`), `web/Editor.tsx` (`blankQuestion`, `TIMES`), `web/fun.tsx:151`, `web/Player.tsx`, `web/Host.tsx`, `web/ui.tsx` (listes `["music", "hunt", "race"]` et `["hunt", "race"]`). Test : `src/rules.test.ts` (existant).
 
@@ -119,7 +119,7 @@ test("kart : piste, tours et chrono nettoyés", () => {
 - [ ] **Étape 4 :** `bun test && bun run typecheck` → tout passe.
 - [ ] **Étape 5 :** créer la branche `grand-prix-merguez-di`, commit « Grand Prix : le type de question kart ».
 
-### Tâche 2 : les pistes
+### Task 2: les pistes
 
 **Fichiers :** Créer `src/kart/track.ts`. Test : `src/kart.test.ts`.
 
@@ -197,7 +197,7 @@ describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
 - [ ] **Étape 4 :** `bun test src/kart.test.ts` → PASSE.
 - [ ] **Étape 5 :** commit « Grand Prix : les pistes ».
 
-### Tâche 3 : la physique d'un kart
+### Task 3: la physique d'un kart
 
 **Fichiers :** Créer `src/kart/physics.ts`. Test : `src/kart.test.ts`.
 
@@ -269,7 +269,7 @@ test("départ canon", () => {
 - [ ] **Étape 4 :** `bun test src/kart.test.ts` → PASSE.
 - [ ] **Étape 5 :** commit « Grand Prix : la physique des karts ».
 
-### Tâche 4 : tours, progression et classement
+### Task 4: tours, progression et classement
 
 **Fichiers :** Créer `src/kart/rules.ts`. Test : `src/kart.test.ts`.
 
@@ -313,7 +313,7 @@ test("fenêtre du bonus vitesse : depuis le feu vert", () => { expect(kartWindow
 
 - [ ] **Étape 2 :** ÉCHEC. **Étape 3 :** implémenter. **Étape 4 :** PASSE. **Étape 5 :** commit « Grand Prix : tours et classement ».
 
-### Tâche 5 : les objets
+### Task 5: les objets
 
 **Fichiers :** Créer `src/kart/items.ts`. Test : `src/kart.test.ts`.
 
@@ -367,7 +367,7 @@ test("le chou rattrape sa cible", () => {
 
 - [ ] **Étape 2 :** ÉCHEC. **Étape 3 :** implémenter. **Étape 4 :** PASSE. **Étape 5 :** commit « Grand Prix : les objets ».
 
-### Tâche 6 : le pointage
+### Task 6: le pointage
 
 **Fichiers :** Modifier `src/scoring.ts`. Test : `src/scoring.test.ts`.
 
@@ -396,7 +396,7 @@ test("kart : bonus vitesse depuis le feu vert, points doubles", () => {
 
 - [ ] **Étape 2 :** ÉCHEC. **Étape 3 :** implémenter. **Étape 4 :** `bun test` → PASSE. **Étape 5 :** commit « Grand Prix : le pointage ».
 
-### Tâche 7 : la course côté serveur (garage, départ, positions, tours, arrivée)
+### Task 7: la course côté serveur (garage, départ, positions, tours, arrivée)
 
 **Fichiers :** Créer `src/kart/race.ts`. Modifier `src/game.ts`, `src/server.ts` (routage des messages `k*`). Test : `src/kart.test.ts`.
 
@@ -456,7 +456,7 @@ test("reconnexion : selfState donne la dernière position acceptée", () => {});
 Écrire chaque test avec ses assertions concrètes comme décrit dans les commentaires.
 - [ ] **Étape 2 :** ÉCHEC. **Étape 3 :** implémenter `KartRace` (sans objets ni bots pour l'instant : `box/use/hit` retournent `null` et ne font rien, les bots restent sur leur case) et l'intégration `Game`/`server.ts`. **Étape 4 :** `bun test && bun run typecheck` → PASSE. **Étape 5 :** commit « Grand Prix : la course côté serveur ».
 
-### Tâche 8 : les objets côté serveur
+### Task 8: les objets côté serveur
 
 **Fichiers :** Modifier `src/kart/race.ts`. Test : `src/kart.test.ts`.
 
@@ -467,7 +467,7 @@ Règles : `box(id, i)` refusé si la boîte `i` est à plus de 8 m de la derniè
 - [ ] **Étape 1 : tests qui échouent :** boîte trop loin refusée ; boîte proche → `kitem` privé ; deuxième boîte en portant un objet refusée ; `use` d'une boulette → événement `shot` avec `owner` ; `hit` sur ce tir → `gone` (avec `hit`) puis `hit` diffusés, un deuxième `hit` sur le même tir ignoré ; moutarde → `to` contient exactement les karts devant ; tourtière → `to` = le meneur ; `use` sans objet → message d'erreur « T'as rien dans les mains! ».
 - [ ] **Étape 2 :** ÉCHEC. **Étape 3 :** implémenter. **Étape 4 :** PASSE. **Étape 5 :** commit « Grand Prix : les objets côté serveur ».
 
-### Tâche 9 : les bots
+### Task 9: les bots
 
 **Fichiers :** Créer `src/kart/bots.ts`. Modifier `src/kart/race.ts`. Test : `src/kart.test.ts`.
 
@@ -495,7 +495,7 @@ test("course de 1 tour avec 7 bots et 1 humain immobile : les bots arrivent, onE
 
 - [ ] **Étape 2 :** ÉCHEC. **Étape 3 :** implémenter (ajuster les tracés de la tâche 2 si un bot reste coincé). **Étape 4 :** PASSE. **Étape 5 :** commit « Grand Prix : les pilotes de l'ordinateur ».
 
-### Tâche 10 : le rendu en perspective
+### Task 10: le rendu en perspective
 
 **Fichiers :** Créer `web/kart/camera.ts`, `web/kart/render.ts`. Test : `src/kart.test.ts` (pour `camera.ts`, fonctions pures).
 
@@ -519,7 +519,7 @@ Le sol est rendu dans un tampon basse résolution (≈ 400 px de large, `ImageDa
 - [ ] **Étape 1 : tests qui échouent :** `toScreen` d'un point 20 m devant la caméra, centré → `sx ≈ w/2`, `sy > horizon` ; un point plus loin → `scale` plus petit et `sy` plus proche de l'horizon ; un point derrière → `null` ; `rowToWorld(c, horizon + 1)` est plus loin que `rowToWorld(c, h2 − 1)`.
 - [ ] **Étape 2 :** ÉCHEC. **Étape 3 :** implémenter `camera.ts` puis `render.ts`. **Étape 4 :** `bun test` → PASSE ; `render.ts` est vérifié à l'écran à la tâche 12. **Étape 5 :** commit « Grand Prix : le rendu en perspective ».
 
-### Tâche 11 : les sprites dessinés par code
+### Task 11: les sprites dessinés par code
 
 **Fichiers :** Créer `web/kart/sprites.ts`. Modifier `src/server.ts` (route `/kart-art/:file`).
 
@@ -542,7 +542,7 @@ Chaque pilote est un aliment avec un visage expressif (yeux, sourcils, bouche) p
 - [ ] **Étape 2 :** vérification visuelle : page de développement temporaire (ou le garage de la tâche 12) qui dessine les 8 pilotes × 3 karts sous les 8 angles ; capture d'écran avec les outils Chrome. Attendu : chaque aliment reconnaissable, visages lisibles à 48 px, angles cohérents.
 - [ ] **Étape 3 :** `bun run typecheck` → PASSE ; commit « Grand Prix : les pilotes-aliments ».
 
-### Tâche 12 : l'écran du joueur
+### Task 12: l'écran du joueur
 
 **Fichiers :** Créer `web/kart/KartGame.tsx`, `web/kart/audio.ts`. Modifier `web/lib.ts` (`useGame` : abonnements `onKart(fn: (m: Extract<ServerMsg, { t: "karts" | "kev" | "kitem" }>) => () => void)`), `web/Player.tsx` (branche `q.type === "kart"`, astuce, titres de révélation : « Sur le podium! », « Au fil d'arrivée! », « Belle course! », « Resté au garage! »), `web/app.css`.
 
@@ -564,7 +564,7 @@ Comportement :
 - [ ] **Étape 2 :** vérification dans le navigateur (serveur `bun run dev`, un quiz `kart` créé par l'API, 1 joueur + bots) : garage → choix → feux → piloter un tour complet au clavier ; attendu : ≥ 50 images/s sur un portable, kart qui suit la piste, bots visibles et qui doublent, place et tour justes.
 - [ ] **Étape 3 :** `bun run typecheck && bun test` → PASSE ; commit « Grand Prix : l'écran du joueur ».
 
-### Tâche 13 : l'écran de Matt, la révélation et l'éditeur
+### Task 13: l'écran de Matt, la révélation et l'éditeur
 
 **Fichiers :** Créer `web/kart/KartLive.tsx`. Modifier `web/Host.tsx`, `web/ui.tsx` (`RevealPanel`, fond `BG.kart`), `web/Editor.tsx`, `web/app.css`.
 
@@ -575,7 +575,7 @@ Comportement :
 - [ ] **Étape 2 :** vérification dans le navigateur : l'écran d'animation montre la grille puis la carte en direct ; l'éditeur crée, enregistre et recharge une question `kart` (piste, tours, bots) ; la révélation montre le classement et les points.
 - [ ] **Étape 3 :** `bun run typecheck && bun test` → PASSE ; commit « Grand Prix : écran d'animation, révélation et éditeur ».
 
-### Tâche 14 : test de bout en bout et README
+### Task 14: test de bout en bout et README
 
 **Fichiers :** Modifier `scripts/smoke.ts`, `README.md`.
 
@@ -583,7 +583,7 @@ Comportement :
 - [ ] **Étape 2 :** `bun run dev` dans un terminal, puis `ADMIN_PIN=… bun scripts/smoke.ts` → tous les ✓.
 - [ ] **Étape 3 :** README : nouvelle puce « 🌭 Le Grand Prix Merguez-di » (karts, pilotes, objets, pistes, pointage, `web/kart/art/` pour les illustrations facultatives). Commit « Grand Prix : test de bout en bout et README ».
 
-### Tâche 15 : essai complet et finition
+### Task 15: essai complet et finition
 
 - [ ] **Étape 1 :** essai à plusieurs dans le navigateur (2 onglets joueurs + écran d'animation + bots) : objets lancés entre les deux joueurs (boulette, chou, sirop, moutarde, tourtière), message « qui t'a eu », fil sur l'écran de Matt ; reconnexion en pleine course (recharger l'onglet) ; « Révéler maintenant » en pleine course ; affichage cellulaire en portrait (outil de redimensionnement) avec boutons tactiles ; l'espace et les flèches ne font pas défiler la page.
 - [ ] **Étape 2 :** corriger ce qui cloche (une tâche de correction par problème, avec un test quand c'est de la logique).
