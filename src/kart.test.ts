@@ -114,6 +114,13 @@ describe("tours et classement", () => {
     expect(st.lap).toBe(1);
   });
   test("progression négative sur la grille, puis croissante", () => { const st = advanceLap(startLap(), g.len - 15, g); expect(progress(st, g)).toBeCloseTo(-15, 0); });
+  test("reculer à travers la ligne au tour 2 ne fait pas sauter la progression", () => {
+    let st = drive(startLap(), g.len - 20, g.len * 2 + 10);
+    const before = progress(st, g);
+    st = advanceLap(st, g.len - 10, g);
+    expect(st.lap).toBe(2);
+    expect(progress(st, g)).toBeLessThan(before); expect(progress(st, g)).toBeLessThan(g.len);
+  });
   test("classement : arrivés d'abord, puis progression", () => {
     expect(rankIds([{ id: "a", prog: 900 }, { id: "b", prog: 2000, finishedAt: 50 }, { id: "c", prog: 2000, finishedAt: 40 }, { id: "d", prog: 1200 }])).toEqual(["c", "b", "d", "a"]);
   });

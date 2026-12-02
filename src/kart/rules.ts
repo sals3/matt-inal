@@ -37,10 +37,10 @@ export function advanceLap(st: LapState, s: number, g: TrackGeom, laps = Infinit
   return { lap, next, s };
 }
 
-/** Distance parcourue : (tour−1)·len + s ; sur la grille avant la ligne : s − len. */
+/** Distance parcourue : (tour−1)·len + s ; derrière la ligne (next = 1, s dans la 2e moitié) : (tour−2)·len + s. */
 export function progress(st: LapState, g: TrackGeom): number {
   if (st.s < 0) return st.s;
-  if (st.lap === 1 && st.next === 1 && st.s > g.len / 2) return st.s - g.len;
+  if (st.next === 1 && st.s > g.len / 2) return (st.lap - 2) * g.len + st.s;   // encore derrière la ligne
   return (st.lap - 1) * g.len + st.s;
 }
 
