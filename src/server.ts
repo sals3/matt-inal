@@ -360,6 +360,8 @@ server = Bun.serve<WsData, any>({
       ws.subscribe("game");
       if (ws.data.player) { ws.subscribe(`p:${ws.data.player.id}`); game.join(ws.data.player); }
       ws.send(JSON.stringify({ t: "state", s: game.state() } satisfies ServerMsg));
+      // 🏎️ En pleine course : l'objet en main et l'instantané courant (reconnexion : on repart d'où le serveur nous a vus).
+      if (ws.data.player && game.kart) for (const m of game.kart.welcome(ws.data.player.id)) ws.send(JSON.stringify(m));
     },
     message(ws: ServerWebSocket<WsData>, raw) {
       let msg: ClientMsg;
@@ -370,6 +372,15 @@ server = Bun.serve<WsData, any>({
       else if (msg.t === "help" && me) reply(game.help(me, String(msg.target)));
       else if (msg.t === "tap" && me) reply(game.tap(me, String(msg.qid), Number(msg.x), Number(msg.y)));
       else if (msg.t === "race" && me) reply(game.race(me, String(msg.qid), Number(msg.d), Number(msg.lives)));
+      else if ((msg.t === "kpick" || msg.t === "kpos" || msg.t === "kbox" || msg.t === "kuse" || msg.t === "khit") && me) {
+        const kart = game.kartFor(String(msg.qid));
+        if (!kart) return;
+        if (msg.t === "kpick") reply(kart.pick(me.id, msg.pilot, msg.kart, msg.ready === undefined ? undefined : !!msg.ready));
+        else if (msg.t === "kpos") kart.pos(me.id, { x: Number(msg.x), y: Number(msg.y), a: Number(msg.a), v: Number(msg.v), fx: Number(msg.fx) });
+        else if (msg.t === "kbox") reply(kart.box(me.id, Number(msg.box)));
+        else if (msg.t === "kuse") reply(kart.use(me.id, !!msg.back));
+        else kart.hit(me.id, { item: msg.item, shot: msg.shot === undefined ? undefined : String(msg.shot), by: msg.by === undefined ? undefined : String(msg.by) });
+      }
       else if (msg.t === "react" && me) game.react(me.id, msg);
       else if (msg.t === "away" && me) game.markAway(me);
       else if (msg.t === "power" && me) {

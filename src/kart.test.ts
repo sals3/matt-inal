@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom, wallDist } from "./kart/track";
 import { FX, KARTS, kartFx, newKart, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
-import { advanceLap, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type LapState } from "./kart/rules";
+import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type KartRun, type LapState } from "./kart/rules";
 import { SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
-import type { KartId, Shot } from "./shared";
+import { KartRace } from "./kart/race";
+import type { KartId, Player, QData, Question, ServerMsg, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
   const g = trackGeom(id);
@@ -184,5 +185,283 @@ describe("objets", () => {
     const sim = initShot(shot, g);
     for (let i = 0; i < 240 && Math.hypot(sim.x - t.x, sim.y - t.y) > SHOT.hitRadius; i++) stepShot(sim, shot, 1 / 60, g, t);
     expect(Math.hypot(sim.x - t.x, sim.y - t.y)).toBeLessThanOrEqual(SHOT.hitRadius);
+  });
+});
+
+describe("la course côté serveur", () => {
+  const player = (id: string): Player => ({ id, name: id.toUpperCase(), emoji: "🙂", color: "#123456" });
+  // Hasard à graine fixe : les tests ne dépendent pas de Math.random.
+  const seeded = (seed: number) => () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  function setup(ids: string[], data: Partial<QData> = {}, autoTick = false) {
+    const clock = { t: 0 };
+    const log = { msgs: [] as ServerMsg[], finishes: [] as { id: string; run: KartRun; at: number }[], ends: 0, changes: 0 };
+    const q: Question = {
+      id: "q1", type: "kart", prompt: "Grand Prix", emoji: "🏎️", imageId: null, timeLimit: 180, speedBonus: true, doublePoints: false,
+      data: { track: "cafeteria", laps: 3, bots: true, ...data },
+    };
+    const race = new KartRace({
+      q, startedAt: 0, racers: ids.map(player), now: () => clock.t, rand: seeded(42),
+      publish: (m) => log.msgs.push(m), publishTo: () => {},
+      onFinish: (id, run, at) => log.finishes.push({ id, run, at }),
+      onEnd: () => log.ends++, onChange: () => log.changes++, autoTick,
+    });
+    return { race, clock, log, g: trackGeom("cafeteria") };
+  }
+  type Setup = ReturnType<typeof setup>;
+  const readyAll = ({ race }: Setup, ids: string[]) => { for (const id of ids) expect(race.pick(id, "taco", "lunch", true)).toBeNull(); };
+  const posAt = (g: Setup["g"], s: number) => { const p = pointAt(g, s); return { x: p.x, y: p.y, a: p.a, v: 40, fx: 0 }; };
+  const sOf = ({ race, g }: Setup, id: string) => { const k = race.selfState(id)!; return project(g, k.x, k.y).s; };
+  /** Fait rouler les karts le long de la ligne centrale à 40 m/s, par pas de 50 ms (tick entre chaque), jusqu'à `until()`. */
+  function drive(k: Setup, ids: string[], until: () => boolean, maxSteps = 2000) {
+    const s = new Map(ids.map((id) => [id, sOf(k, id)]));
+    for (let i = 0; i < maxSteps && !until(); i++) {
+      k.clock.t += 50;
+      for (const id of ids) { s.set(id, s.get(id)! + 2); k.race.pos(id, posAt(k.g, s.get(id)!)); }
+      k.race.tick();
+    }
+  }
+
+  test("garage : choix, prêt → départ avancé", () => {
+    const k = setup(["a", "b"]);
+    const st0 = k.race.publicState();
+    expect(st0.go).toBe(GARAGE_MS + COUNTDOWN_MS);
+    expect(st0.order).toEqual([]);
+    // Choix par défaut : pilotes différents (tirés parmi ceux pas encore pris), kart équilibré.
+    expect(st0.entries.a!.pilot).not.toBe(st0.entries.b!.pilot);
+    expect(st0.entries.a!.kart).toBe("lunch"); expect(st0.entries.b!.kart).toBe("lunch");
+    expect(st0.entries.a!.ready).toBe(false);
+    expect(k.race.pick("a", "taco", "toaster", true)).toBeNull();
+    expect(k.race.publicState().go).toBe(GARAGE_MS + COUNTDOWN_MS);   // b n'est pas encore prêt
+    k.clock.t = 2000;
+    expect(k.race.pick("b", "sushi", "chariot", true)).toBeNull();
+    const st = k.race.publicState();
+    expect(st.go).toBe(6000);
+    expect(st.entries.a).toEqual({ pilot: "taco", kart: "toaster", ready: true });
+    expect(st.entries.b).toEqual({ pilot: "sushi", kart: "chariot", ready: true });
+    expect(st.order).toHaveLength(8);                                  // grille fixée au décompte
+    expect(k.log.changes).toBeGreaterThan(0);
+    // Trop tard pour changer d'idée : les feux sont allumés.
+    expect(k.race.pick("a", "beigne", "lunch")).toBeString();
+    expect(k.race.publicState().entries.a!.pilot).toBe("taco");
+    expect(k.race.pick("a", "nimporte" as never, "lunch")).toBeString();
+  });
+
+  test("même pilote permis pour deux joueurs", () => {
+    const k = setup(["a", "b"]);
+    expect(k.race.pick("a", "poutine", "lunch")).toBeNull();
+    expect(k.race.pick("b", "poutine", "chariot")).toBeNull();
+    const { entries } = k.race.publicState();
+    expect(entries.a!.pilot).toBe("poutine"); expect(entries.b!.pilot).toBe("poutine");
+    expect(entries.a!.ready).toBe(false);
+  });
+
+  test("grille : 3 humains + 5 bots ; 11 humains → 0 bot ; bots: false → 0 bot ; 13 humains → 12 karts", () => {
+    const grid = (n: number, data: Partial<QData> = {}) => {
+      const ids = Array.from({ length: n }, (_, i) => `p${i}`);
+      const k = setup(ids, data);
+      k.clock.t = GARAGE_MS;   // go − COUNTDOWN_MS
+      k.race.tick();
+      const st = k.race.publicState();
+      const bots = st.order.filter((id) => st.entries[id]!.bot);
+      return { st, ids, bots, k };
+    };
+    const three = grid(3);
+    expect(three.st.order).toHaveLength(8);
+    expect(three.bots).toHaveLength(5);
+    expect(three.st.order.slice(0, 5)).toEqual(three.bots);            // bots devant
+    expect([...three.st.order.slice(5)].sort()).toEqual(["p0", "p1", "p2"]);   // humains derrière
+    for (const id of three.bots) { expect(three.st.entries[id]!.ready).toBe(true); expect(three.st.entries[id]!.bot).toBeString(); }
+    // Les bots sont dans l'instantané, sur leur case.
+    three.k.race.tick();
+    const snaps = three.k.log.msgs.filter((m) => m.t === "karts");
+    expect(snaps.length).toBeGreaterThan(0);
+    const last = snaps[snaps.length - 1] as Extract<ServerMsg, { t: "karts" }>;
+    expect(last.k.map((s) => s.id).sort()).toEqual([...three.st.order].sort());
+    const slot0 = gridSlot(three.k.g, 0), snap0 = last.k.find((s) => s.id === three.st.order[0])!;
+    expect(Math.hypot(snap0.x - slot0.x, snap0.y - slot0.y)).toBeLessThan(0.1);
+
+    const eleven = grid(11);
+    expect(eleven.st.order).toHaveLength(11); expect(eleven.bots).toHaveLength(0);
+    const noBots = grid(3, { bots: false });
+    expect(noBots.st.order).toHaveLength(3); expect(noBots.bots).toHaveLength(0);
+    const thirteen = grid(13);
+    expect(thirteen.st.order).toHaveLength(12); expect(thirteen.bots).toHaveLength(0);
+    expect(new Set(thirteen.st.order).size).toBe(12);
+    const left = thirteen.ids.filter((id) => !thirteen.st.order.includes(id));
+    expect(left).toHaveLength(1);
+    expect(thirteen.st.entries[left[0]!]).toBeUndefined();               // le 13e regarde
+    expect(thirteen.k.race.selfState(left[0]!)).toBeNull();
+  });
+
+  test("positions ignorées avant le feu vert", () => {
+    const k = setup(["a", "b"]);
+    readyAll(k, ["a", "b"]);
+    const { go, order } = k.race.publicState();
+    expect(go).toBe(COUNTDOWN_MS);
+    const slot = gridSlot(k.g, order.indexOf("a"));
+    k.clock.t = go - 500;
+    k.race.tick();
+    k.race.pos("a", posAt(k.g, sOf(k, "a") + 10));
+    const me = k.race.selfState("a")!;
+    expect(Math.hypot(me.x - slot.x, me.y - slot.y)).toBeLessThan(0.1);
+    expect(me.v).toBe(0);
+  });
+
+  test("pas de téléportation", () => {
+    const k = setup(["a", "b"]);
+    readyAll(k, ["a", "b"]);
+    const { go } = k.race.publicState();
+    const s0 = sOf(k, "a"), start = k.race.selfState("a")!;
+    k.clock.t = go + 1000;
+    k.race.pos("a", posAt(k.g, s0 + 200));                // à ~200 m : plus que 46 m/s × 1 s + 3 m
+    let me = k.race.selfState("a")!;
+    expect(Math.hypot(me.x - start.x, me.y - start.y)).toBeLessThan(0.1);
+    const p20 = posAt(k.g, s0 + 20);
+    k.race.pos("a", p20);                                // à ~20 m : accepté
+    me = k.race.selfState("a")!;
+    expect(me.x).toBeCloseTo(p20.x, 1); expect(me.y).toBeCloseTo(p20.y, 1); expect(me.v).toBe(40);
+    k.clock.t += 10;                                     // au plus une position par 40 ms
+    k.race.pos("a", posAt(k.g, s0 + 20.4));
+    expect(k.race.selfState("a")!.x).toBeCloseTo(p20.x, 1);
+    k.clock.t += 40;
+    const p22 = posAt(k.g, s0 + 22);
+    k.race.pos("a", p22);
+    expect(k.race.selfState("a")!.x).toBeCloseTo(p22.x, 1);
+  });
+
+  test("arrivée : onFinish avec le temps depuis le feu vert, puis fin 30 s après le premier", () => {
+    const k = setup(["a", "b"], { laps: 1 });
+    readyAll(k, ["a", "b"]);
+    const { go } = k.race.publicState();
+    k.clock.t = go;
+    k.race.tick();
+    drive(k, ["a"], () => k.log.finishes.length > 0);
+    const tArr = k.clock.t;
+    expect(k.log.finishes).toHaveLength(1);
+    const f = k.log.finishes[0]!;
+    expect(f.id).toBe("a");
+    expect(f.run.finish).toBe(true); expect(f.run.prog).toBe(1);
+    expect(f.run.time).toBe(tArr - go);
+    expect(f.run.time!).toBeGreaterThan(20_000);          // un vrai tour (≈ 1 km à 40 m/s)
+    expect(f.at).toBe(tArr);                              // ms depuis startedAt (0)
+    const st = k.race.publicState();
+    expect(st.finished).toEqual([{ id: "a", place: 1, time: tArr - go }]);
+    expect(st.endAt).toBe(tArr + FINISH_GRACE_MS);
+    expect(k.log.msgs).toContainEqual({ t: "kev", ev: { k: "finish", id: "a", place: 1 } });
+    expect(k.log.msgs).toContainEqual({ t: "toast", msg: "🏁 A gagne le Grand Prix!" });
+    expect(k.race.selfState("a")!.fx & FX.DONE).toBeTruthy();
+    expect(k.log.ends).toBe(0);                           // b roule encore
+    // Continuer à rouler après l'arrivée ne compte pas une deuxième fois.
+    drive(k, ["a"], () => false, 40);
+    expect(k.log.finishes).toHaveLength(1);
+    k.clock.t = st.endAt! - 1;
+    k.race.tick();
+    expect(k.log.ends).toBe(0);
+    k.clock.t = st.endAt!;
+    k.race.tick();
+    expect(k.log.ends).toBe(1);
+    k.race.tick();
+    expect(k.log.ends).toBe(1);
+  });
+
+  test("tous les humains arrivés → onEnd tout de suite", () => {
+    const k = setup(["a", "b"], { laps: 1 });
+    readyAll(k, ["a", "b"]);
+    const { go } = k.race.publicState();
+    k.clock.t = go;
+    drive(k, ["a", "b"], () => k.log.finishes.length > 0);
+    expect(k.log.finishes).toHaveLength(1);
+    expect(k.log.ends).toBe(0);
+    const { endAt } = k.race.publicState();
+    drive(k, ["a", "b"], () => k.log.finishes.length > 1);
+    expect(k.log.finishes.map((f) => f.id)).toEqual(["a", "b"]);   // a part 3,5 m devant b
+    expect(k.log.ends).toBe(1);
+    expect(k.clock.t).toBeLessThan(endAt!);
+    expect(k.race.publicState().finished.map((f) => f.place)).toEqual([1, 2]);
+    expect(k.log.msgs).toContainEqual({ t: "toast", msg: "🏁 B arrive 2e." });
+  });
+
+  test("joueur arrivé après le feu vert : spectateur", () => {
+    const k = setup(["a", "b"]);
+    k.clock.t = GARAGE_MS - 1;
+    k.race.join(player("y"));                            // encore au garage : il court
+    expect(k.race.publicState().entries.y!.kart).toBe("lunch");
+    k.clock.t = GARAGE_MS + 1;                           // après go − COUNTDOWN_MS
+    k.race.join(player("z"));
+    k.race.tick();
+    const st = k.race.publicState();
+    expect(st.order).toContain("y");
+    expect(st.order).not.toContain("z");
+    expect(st.entries.z).toBeUndefined();
+    expect(k.race.pick("z", "taco", "lunch", true)).toBeString();
+    k.clock.t = st.go + 1000;
+    k.race.pos("z", posAt(k.g, 50));
+    expect(k.race.selfState("z")).toBeNull();
+    k.race.tick(); k.race.tick();
+    const snaps = k.log.msgs.filter((m): m is Extract<ServerMsg, { t: "karts" }> => m.t === "karts");
+    expect(snaps.length).toBeGreaterThan(0);
+    for (const m of snaps) expect(m.k.some((s) => s.id === "z")).toBe(false);
+  });
+
+  test("révéler en pleine course : results() donne la progression, stop() arrête les timers", async () => {
+    const k = setup(["a", "b"], {}, true);
+    try {
+      readyAll(k, ["a", "b"]);
+      const { go } = k.race.publicState();
+      k.clock.t = go;
+      drive(k, ["a"], () => false, 150);                 // ≈ 300 m sur 3 tours
+      const res = k.race.results();
+      expect(res).toHaveLength(1);                       // b n'a pas quitté la grille
+      expect(res[0]!.id).toBe("a");
+      expect(res[0]!.run.finish).toBe(false);
+      expect(res[0]!.run.prog).toBeGreaterThan(0); expect(res[0]!.run.prog).toBeLessThan(1);
+      expect(res[0]!.at).toBe(k.clock.t);                // dernière position acceptée, depuis startedAt
+      const count = () => k.log.msgs.filter((m) => m.t === "karts").length;
+      const before = count();
+      await sleep(150);                                  // le tick tourne tout seul (30/s)
+      expect(count()).toBeGreaterThan(before);
+      expect(k.race.publicState().final).toBeNull();
+      k.race.stop();
+      const final = k.race.publicState().final!;
+      expect(final).toHaveLength(8);                     // bots compris
+      expect(final[0]!.id).toBe("a");
+      expect(final.map((f) => f.place)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(final[0]!.prog).toBeCloseTo(res[0]!.run.prog, 5);
+      expect(final[0]!.time).toBeUndefined();
+      const n = k.log.msgs.length;
+      await sleep(150);
+      expect(k.log.msgs.length).toBe(n);                 // plus rien ne tourne
+      expect(k.race.results()[0]!.run.prog).toBeCloseTo(res[0]!.run.prog, 5);
+    } finally {
+      k.race.stop();
+    }
+  });
+
+  test("reconnexion : selfState donne la dernière position acceptée", () => {
+    const k = setup(["a", "b"]);
+    readyAll(k, ["a", "b"]);
+    expect(k.race.selfState("personne")).toBeNull();
+    const { go } = k.race.publicState();
+    k.clock.t = go;
+    drive(k, ["a"], () => false, 40);                    // ≈ 80 m
+    const s = sOf(k, "a"), p = posAt(k.g, s + 2);
+    k.clock.t += 50;
+    k.race.pos("a", { ...p, v: 31.5, fx: FX.DRIFT });
+    k.clock.t += 50;
+    k.race.pos("a", posAt(k.g, s + 300));                // rejetée
+    const me = k.race.selfState("a")!;
+    expect(me.id).toBe("a");
+    expect(me.x).toBeCloseTo(p.x, 1); expect(me.y).toBeCloseTo(p.y, 1); expect(me.a).toBeCloseTo(p.a, 2);
+    expect(me.v).toBeCloseTo(31.5, 1); expect(me.fx).toBe(FX.DRIFT);
+    expect(me.lap).toBe(1);
+    expect(me.place).toBe(1);                            // devant les bots restés sur la grille
+    // À l'ouverture d'un socket : l'objet en main et l'instantané courant.
+    const hello = k.race.welcome("a");
+    expect(hello).toContainEqual({ t: "kitem", item: null });
+    const snap = hello.find((m): m is Extract<ServerMsg, { t: "karts" }> => m.t === "karts")!;
+    expect(snap.k).toHaveLength(8);
+    expect(snap.k.find((x) => x.id === "a")).toEqual(me);
   });
 });

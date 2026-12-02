@@ -1,4 +1,5 @@
 import type { Store } from "./db";
+import { KartRace } from "./kart/race";
 import { RACE, raceLength } from "./race";
 import { authorBonus, HELP_BONUS, HUNT_STUN_MS, hintTimes, scoreQuestion, validAnswer, type RawAnswer } from "./scoring";
 import {
@@ -66,6 +67,8 @@ export class Game {
   hunts = new Map<string, { found: number[]; lastAt: number; stunUntil: number }>();
   /** 🏁 Course en cours : distance, vies, arrivée ou croqué. */
   races = new Map<string, { d: number; lives: number; at: number; done?: "finish" | "eaten"; place?: number }>();
+  /** 🏎️ Grand Prix en cours (question kart) : garage, grille, positions, arrivées. */
+  kart: KartRace | null = null;
   private pendingBroadcast: ReturnType<typeof setTimeout> | null = null;
   week = "";
   crownId: string | null = null;
@@ -114,7 +117,7 @@ export class Game {
       applause: this.phase === "reveal" && q?.type === "music" ? this.applause : null,
       hunt: Object.fromEntries([...this.hunts].map(([id, h]) => [id, h.found.length])),
       race: Object.fromEntries([...this.races].map(([id, r]) => [id, { d: Math.round(r.d), lives: r.lives, done: r.done, place: r.place }])),
-      kart: null,
+      kart: this.kart?.publicState() ?? null,
       presence: [...this.presence.values()].map((p) => p.player),
       reveal: this.phase === "reveal" ? this.reveal : null,
       totals: this.totals,
@@ -129,12 +132,18 @@ export class Game {
     this.timers.forEach(clearTimeout);
     this.timers = [];
   }
+  private stopKart() {
+    this.kart?.stop();
+    this.kart = null;
+  }
 
   /* ----- Présence ----- */
   join(player: Player) {
     const p = this.presence.get(player.id);
     this.presence.set(player.id, { player, sockets: (p?.sockets ?? 0) + 1 });
     if (this.phase !== "idle") this.participants.set(player.id, player);
+    // 🏎️ Arrivé pendant le garage : il prend le départ ; après, il regarde.
+    this.kart?.join(player);
     this.broadcast();
   }
   leave(playerId: string) {
@@ -159,6 +168,7 @@ export class Game {
     const quiz = { ...stored, questions: stored.questions.map((q) => shuffleChoices(q)) };
     if (!quiz.questions.length) return "Ce quiz n'a pas encore de questions.";
     this.clearTimers();
+    this.stopKart();
     Object.assign(this, { quiz, phase: "lobby", qIndex: -1, totals: {}, reveal: null, answers: new Map(), startedAt: 0, deadline: 0 });
     this.participants = new Map([...this.presence.values()].map((p) => [p.player.id, p.player]));
     this.week = mondayOf(dayStr());
@@ -180,6 +190,7 @@ export class Game {
 
   private startQuestion(i: number) {
     this.clearTimers();
+    this.stopKart();
     const q = this.quiz!.questions[i]!;
     Object.assign(this, { qIndex: i, phase: "question", answers: new Map(), away: new Set(), powerUse: new Map(), helps: new Map(), hunts: new Map(), races: new Map(), shell: null, applause: null, reveal: null, hintsShown: 0 });
     if (q.data.sudden) this.toast("💀 Mort subite! Bonne réponse ×1,5, mauvaise réponse −300.");
@@ -189,6 +200,17 @@ export class Game {
     this.timers.push(setTimeout(() => this.doReveal(), q.timeLimit * 1000 + GRACE_MS));
     if (q.type === "music") {
       hintTimes(q).forEach((t, k) => this.timers.push(setTimeout(() => { this.hintsShown = k + 1; this.broadcast(); }, t)));
+    }
+    if (q.type === "kart") {
+      this.kart = new KartRace({
+        q, startedAt: this.startedAt, racers: [...this.presence.values()].map((p) => p.player),
+        now: () => Date.now(), rand: Math.random,
+        publish: (m) => this.publish(m), publishTo: (id, m) => this.publishTo(id, m),
+        onFinish: (id, run, at) => { this.answers.set(id, { playerId: id, value: run, at, away: this.away.has(id) }); },
+        // Comme les autres mini-jeux : on laisse voir l'arrivée un instant avant de révéler.
+        onEnd: () => { this.timers.push(setTimeout(() => this.doReveal(), 900)); },
+        onChange: () => this.broadcastSoon(),
+      });
     }
     if (q.authorId) {
       const author = this.store.player(q.authorId);
@@ -225,6 +247,11 @@ export class Game {
   private revealIfAllDone(q: Question) {
     const expected = [...this.presence.keys()].filter((id) => id !== q.authorId);
     if (expected.length > 0 && expected.every((id) => this.answers.has(id))) this.timers.push(setTimeout(() => this.doReveal(), 900));
+  }
+
+  /** 🏎️ La course visée par un message `k*`, seulement pendant la question affichée. */
+  kartFor(qid: string): KartRace | null {
+    return this.phase === "question" && this.question?.id === qid ? this.kart : null;
   }
 
   /** Les messages de course arrivent souvent : on regroupe les mises à jour (4 par seconde). */
@@ -304,6 +331,13 @@ export class Game {
     const q = this.question;
     if (this.phase !== "question" || !q || !this.gameId) return "Aucune question en cours.";
     this.clearTimers();
+    // 🏎️ La course s'arrête (classement final figé, bots compris) ; ceux qui roulent encore gardent leur progression.
+    if (this.kart) {
+      this.kart.stop();
+      for (const r of this.kart.results()) {
+        if (!this.answers.has(r.id)) this.answers.set(r.id, { playerId: r.id, value: r.run, at: r.at, away: this.away.has(r.id) });
+      }
+    }
     // 🏁 Ceux qui nagent encore gardent leur distance.
     for (const [id, r] of this.races) {
       if (!this.answers.has(id) && r.d > 0) this.answers.set(id, { playerId: id, value: { dist: r.d, lives: r.lives }, at: r.at, away: this.away.has(id) });
@@ -358,6 +392,7 @@ export class Game {
 
   close(): null {
     this.clearTimers();
+    this.stopKart();
     if (this.gameId && this.phase !== "podium" && this.phase !== "idle") this.store.endGame(this.gameId);
     Object.assign(this, { phase: "idle", gameId: null, quiz: null, qIndex: -1, reveal: null, totals: {}, answers: new Map(), powerUse: new Map(), shell: null });
     this.participants = new Map();
