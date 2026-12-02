@@ -4,7 +4,7 @@ import { FX, KARTS, kartFx, newKart, startBoost, stepKart, type Input, type Kart
 import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type KartRun, type LapState } from "./kart/rules";
 import { SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
 import { KartRace } from "./kart/race";
-import type { KartId, Player, QData, Question, ServerMsg, Shot } from "./shared";
+import type { ItemKind, KartEvent, KartId, Player, QData, Question, ServerMsg, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
   const g = trackGeom(id);
@@ -196,18 +196,19 @@ describe("la course côté serveur", () => {
 
   function setup(ids: string[], data: Partial<QData> = {}, autoTick = false) {
     const clock = { t: 0 };
-    const log = { msgs: [] as ServerMsg[], finishes: [] as { id: string; run: KartRun; at: number }[], ends: 0, changes: 0 };
+    const rng = { fn: seeded(42) };   // remplaçable : les tests d'objets forcent le tirage
+    const log = { msgs: [] as ServerMsg[], priv: [] as { id: string; m: ServerMsg }[], finishes: [] as { id: string; run: KartRun; at: number }[], ends: 0, changes: 0 };
     const q: Question = {
       id: "q1", type: "kart", prompt: "Grand Prix", emoji: "🏎️", imageId: null, timeLimit: 180, speedBonus: true, doublePoints: false,
       data: { track: "cafeteria", laps: 3, bots: true, ...data },
     };
     const race = new KartRace({
-      q, startedAt: 0, racers: ids.map(player), now: () => clock.t, rand: seeded(42),
-      publish: (m) => log.msgs.push(m), publishTo: () => {},
+      q, startedAt: 0, racers: ids.map(player), now: () => clock.t, rand: () => rng.fn(),
+      publish: (m) => log.msgs.push(m), publishTo: (id, m) => log.priv.push({ id, m }),
       onFinish: (id, run, at) => log.finishes.push({ id, run, at }),
       onEnd: () => log.ends++, onChange: () => log.changes++, autoTick,
     });
-    return { race, clock, log, g: trackGeom(q.data.track!) };
+    return { race, clock, log, rng, g: trackGeom(q.data.track!) };
   }
   type Setup = ReturnType<typeof setup>;
   const readyAll = ({ race }: Setup, ids: string[]) => { for (const id of ids) expect(race.pick(id, "taco", "lunch", true)).toBeNull(); };
@@ -589,5 +590,260 @@ describe("la course côté serveur", () => {
     const snap = hello.find((m): m is Extract<ServerMsg, { t: "karts" }> => m.t === "karts")!;
     expect(snap.k).toHaveLength(8);
     expect(snap.k.find((x) => x.id === "a")).toEqual(me);
+  });
+
+  /* ----- Objets ----- */
+
+  const kevs = (k: Setup, from = 0) => k.log.msgs.slice(from).flatMap((m) => (m.t === "kev" ? [m.ev] : []));
+  const shotOf = (e: KartEvent | undefined) => { if (e?.k !== "shot") throw new Error("événement shot attendu"); return e.shot; };
+  /** Fait avancer `id` le long de la ligne centrale jusqu'à l'abscisse `s` (2 m par 50 ms, un tic entre chaque). */
+  const forwardTo = (k: Setup, id: string, s: number) => {
+    let cur = sOf(k, id);
+    for (let left = (((s - cur) % k.g.len) + k.g.len) % k.g.len; left > 1e-9; left -= 2) {
+      k.clock.t += 50; cur += Math.min(2, left); k.race.pos(id, posAt(k.g, cur)); k.race.tick();
+    }
+  };
+  /** Sur la ligne centrale à la hauteur de la rangée : la boîte 4r+1 est à 1,6 m, la 4r+3 à 4,8 m. */
+  const toBox = (k: Setup, id: string, box: number) => forwardTo(k, id, k.g.boxes[box]!.s);
+  const rollFor = (place: number, total: number, item: ItemKind) => {
+    const v = Array.from({ length: 200 }, (_, i) => i / 200).find((x) => rollItem(place, total, () => x) === item);
+    if (v === undefined) throw new Error(`${item} impossible au rang ${place}/${total}`);
+    return v;
+  };
+  /** Ramasse la boîte (le kart doit être dessus) en forçant le tirage de `item` au rang courant. */
+  function give(k: Setup, id: string, box: number, item: ItemKind) {
+    const v = rollFor(k.race.selfState(id)!.place, k.race.publicState().order.length, item), saved = k.rng.fn;
+    k.rng.fn = () => v;
+    expect(k.race.box(id, box)).toBeNull();
+    k.rng.fn = saved;
+    expect(k.log.priv.at(-1)!.m).toMatchObject({ t: "kitem", item });
+  }
+  /** Course sans bots, au feu vert. */
+  function started(ids: string[], data: Partial<QData> = {}) {
+    const k = setup(ids, { bots: false, ...data });
+    readyAll(k, ids);
+    k.clock.t = k.race.publicState().go;
+    return k;
+  }
+
+  test("boîte : trop loin refusée, proche → kitem privé, refusée en portant un objet, pas la même avant 3 s", () => {
+    const k = started(["a", "b"]);
+    expect(k.race.box("a", 1)).toBeString();             // sur la grille : à plus de 8 m
+    expect(k.race.box("a", 99)).toBeString();            // pas de boîte 99
+    expect(k.race.box("a", 1.5)).toBeString();
+    expect(k.log.priv).toHaveLength(0);
+    forwardTo(k, "a", k.g.boxes[1]!.s - 12);
+    expect(k.race.box("a", 1)).toBeString();             // à 12 m : trop loin
+    k.clock.t += 300;
+    k.race.pos("a", posAt(k.g, k.g.boxes[1]!.s));        // pas encore de tic : la position en attente compte d'abord
+    expect(k.race.box("a", 1)).toBeNull();
+    expect(k.log.priv).toHaveLength(1);
+    const { id, m } = k.log.priv[0]!;
+    expect(id).toBe("a");
+    if (m.t !== "kitem" || !m.item) throw new Error("objet attendu");
+    expect(["chili", "meatball", "syrup", "lettuce"]).toContain(m.item);   // premier sur 2 : table de tête
+    expect(m).toEqual({ t: "kitem", item: m.item });                       // n seulement pour le trio
+    expect(k.log.msgs.some((x) => x.t === "kitem")).toBe(false);           // privé : rien de diffusé
+    expect(k.race.welcome("a")).toContainEqual(m);                         // reconnexion : l'objet en main
+    expect(k.race.box("a", 2)).toBeString();             // à 1,6 m aussi, mais il porte déjà un objet
+    expect(k.log.priv).toHaveLength(1);
+    expect(k.race.use("a", false)).toBeNull();
+    expect(k.race.box("a", 1)).toBeString();             // la même boîte, tout de suite après
+    expect(k.race.box("a", 2)).toBeNull();               // une autre boîte : oui
+    expect(k.race.use("a", false)).toBeNull();
+    k.clock.t += 2999;
+    expect(k.race.box("a", 1)).toBeString();
+    k.clock.t += 1;
+    expect(k.race.box("a", 1)).toBeNull();               // 3 s après
+    expect(k.log.priv).toHaveLength(5);                  // 3 objets, 2 mains vides
+    expect(k.race.box("personne", 1)).toBeString();
+  });
+
+  test("use sans objet : « T'as rien dans les mains! »", () => {
+    const k = started(["a", "b"]);
+    expect(k.race.use("a", false)).toBe("T'as rien dans les mains!");
+    expect(k.race.use("personne", false)).toBeString();
+    expect(kevs(k)).toHaveLength(0);
+    expect(k.log.priv).toHaveLength(0);
+  });
+
+  test("boulette : shot avec owner ; hit → gone (avec hit) puis hit et toast, un même tir une seule fois", () => {
+    const k = started(["a", "b"]);
+    toBox(k, "a", 1);
+    give(k, "a", 1, "meatball");
+    const me = k.race.selfState("a")!, from = k.log.msgs.length;
+    expect(k.race.use("a", false)).toBeNull();
+    const ev = kevs(k, from);
+    expect(ev).toHaveLength(1);
+    const shot = shotOf(ev[0]);
+    expect(shot).toMatchObject({ kind: "meatball", owner: "a", at: k.clock.t });
+    expect(shot.x).toBeCloseTo(me.x, 1); expect(shot.y).toBeCloseTo(me.y, 1); expect(shot.a).toBeCloseTo(me.a, 2);   // devant
+    expect(k.log.priv.at(-1)).toEqual({ id: "a", m: { t: "kitem", item: null } });
+    // Mauvais objet, objet inconnu, spectateur, tir inconnu : ignorés.
+    const n0 = k.log.msgs.length;
+    k.race.hit("b", { item: "sprout", shot: shot.id });
+    k.race.hit("b", { item: "banane" as ItemKind, shot: shot.id });
+    k.race.hit("personne", { item: "meatball", shot: shot.id });
+    k.race.hit("b", { item: "meatball", shot: "nimporte" });
+    k.race.hit("b", { item: "meatball", by: "a" });     // une boulette se valide par son tir
+    expect(k.log.msgs.length).toBe(n0);
+    k.race.hit("b", { item: "meatball", shot: shot.id });
+    expect(k.log.msgs.slice(n0)).toEqual([
+      { t: "kev", ev: { k: "gone", id: shot.id, hit: "b" } },
+      { t: "kev", ev: { k: "hit", by: "a", to: "b", item: "meatball" } },
+      { t: "toast", msg: "🧆 A a eu B!" },
+    ]);
+    k.race.hit("b", { item: "meatball", shot: shot.id });   // un même tir ne compte qu'une fois
+    k.race.hit("a", { item: "meatball", shot: shot.id });
+    expect(k.log.msgs.length).toBe(n0 + 3);
+    k.clock.t += SHOT.meatballMs + 100;                  // retiré : pas de deuxième gone en fin de vie
+    k.race.tick();
+    expect(kevs(k, n0 + 3)).toHaveLength(0);
+    // Sa propre boulette (revenue d'un rebond) : ça compte aussi.
+    give(k, "a", 2, "meatball");
+    expect(k.race.use("a", false)).toBeNull();
+    k.race.hit("a", { item: "meatball", shot: shotOf(kevs(k).at(-1)).id });
+    expect(k.log.msgs.at(-1)).toEqual({ t: "toast", msg: "🧆 A a eu… A!" });
+  });
+
+  test("tirs simulés au tic : sirop 3 m derrière, boulette vers l'arrière, gone en fin de vie, renvoyés à la reconnexion", () => {
+    const k = started(["a", "b"]);
+    toBox(k, "a", 1);
+    give(k, "a", 1, "syrup");
+    const me = k.race.selfState("a")!, from = k.log.msgs.length;
+    expect(k.race.use("a", false)).toBeNull();
+    const syrup = shotOf(kevs(k, from)[0]);
+    expect(syrup).toMatchObject({ kind: "syrup", owner: "a" });
+    const dx = syrup.x - me.x, dy = syrup.y - me.y;
+    expect(dx * Math.cos(me.a) + dy * Math.sin(me.a)).toBeCloseTo(-3, 1);   // 3 m derrière, dans l'axe
+    expect(Math.hypot(dx, dy)).toBeCloseTo(3, 1);
+    k.clock.t += 3000;
+    give(k, "a", 1, "meatball");
+    expect(k.race.use("a", true)).toBeNull();
+    const ball = shotOf(kevs(k, from).at(-1));
+    expect(ball.kind).toBe("meatball");
+    expect(Math.cos(ball.a - me.a)).toBeCloseTo(-1, 3);                     // vers l'arrière
+    expect(k.race.welcome("b")).toEqual(expect.arrayContaining([{ t: "kev", ev: { k: "shot", shot: syrup } }, { t: "kev", ev: { k: "shot", shot: ball } }]));
+    // Tics de 50 ms (en retard sur les 33 ms prévues) jusqu'après la fin de vie du sirop.
+    const gone = new Map<string, number>();
+    while (k.clock.t < syrup.at + SHOT.syrupMs + 500) {
+      k.clock.t += 50;
+      const n = k.log.msgs.length;
+      k.race.tick();
+      for (const e of kevs(k, n)) if (e.k === "gone") { expect(e.hit).toBeUndefined(); expect(gone.has(e.id)).toBe(false); gone.set(e.id, k.clock.t); }
+    }
+    expect([...gone.keys()].sort()).toEqual([ball.id, syrup.id].sort());
+    expect(gone.get(ball.id)! - ball.at).toBeLessThanOrEqual(SHOT.meatballMs + 50);
+    expect(gone.get(syrup.id)! - syrup.at).toBeGreaterThanOrEqual(SHOT.syrupMs);
+    expect(gone.get(syrup.id)! - syrup.at).toBeLessThanOrEqual(SHOT.syrupMs + 50);
+    expect(k.race.welcome("b").some((m) => m.t === "kev")).toBe(false);
+    const n = k.log.msgs.length;
+    k.race.hit("b", { item: "syrup", shot: syrup.id });  // disparu : ignoré
+    expect(k.log.msgs.length).toBe(n);
+  });
+
+  test("moutarde → to = exactement les karts devant ; chou → le kart juste devant, tout droit si premier", () => {
+    const k = started(["a", "b", "c", "d"]);
+    toBox(k, "a", 5);                                    // 2e rangée (mi-tour)
+    forwardTo(k, "c", 300);
+    toBox(k, "b", 1);                                    // 1re rangée ; d reste sur la grille
+    expect(k.race.selfState("b")!.place).toBe(3);
+    give(k, "b", 1, "mustard");
+    let from = k.log.msgs.length;
+    expect(k.race.use("b", false)).toBeNull();
+    const ev = kevs(k, from);
+    expect(ev).toHaveLength(1);
+    if (ev[0]!.k !== "mustard") throw new Error("moutarde attendue");
+    expect(ev[0]!.from).toBe("b");
+    expect([...ev[0]!.to].sort()).toEqual(["a", "c"]);
+    // Ceux qui l'ont reçue s'en disent touchés : une fois chacun ; d (derrière) ne peut pas.
+    from = k.log.msgs.length;
+    k.race.hit("c", { item: "mustard", by: "b" });
+    k.race.hit("c", { item: "mustard", by: "b" });
+    k.race.hit("d", { item: "mustard", by: "b" });
+    k.race.hit("a", { item: "pie", by: "b" });           // b n'a pas lancé de tourtière
+    k.race.hit("a", { item: "mustard", by: "personne" });
+    expect(k.log.msgs.slice(from)).toEqual([
+      { t: "kev", ev: { k: "hit", by: "b", to: "c", item: "mustard" } },
+      { t: "toast", msg: "🌭 B a eu C!" },
+    ]);
+    give(k, "b", 2, "sprout");
+    from = k.log.msgs.length;
+    expect(k.race.use("b", false)).toBeNull();
+    expect(shotOf(kevs(k, from)[0])).toMatchObject({ kind: "sprout", owner: "b", target: "c" });
+    // Gardé jusqu'à passer premier : personne devant, le chou part tout droit.
+    give(k, "b", 3, "sprout");
+    forwardTo(k, "b", k.g.boxes[5]!.s + 40);
+    expect(k.race.selfState("b")!.place).toBe(1);
+    from = k.log.msgs.length;
+    expect(k.race.use("b", false)).toBeNull();
+    const free = shotOf(kevs(k, from).find((e) => e.k === "shot"));
+    expect(free.kind).toBe("sprout");
+    expect(free.target).toBeUndefined();
+  });
+
+  test("tourtière → to = le meneur ; pas de deuxième pendant le vol ; trio de piments ; les arrivés ne sont plus visés", () => {
+    const k = started(["a", "b", "c"], { laps: 1 });
+    forwardTo(k, "a", 600);
+    forwardTo(k, "c", 300);
+    toBox(k, "b", 1);
+    give(k, "b", 1, "pie");
+    let from = k.log.msgs.length;
+    expect(k.race.use("b", false)).toBeNull();
+    const land = k.clock.t + SHOT.pieMs;
+    expect(kevs(k, from)).toEqual([{ k: "pie", from: "b", to: "a", land }]);
+    // Pendant le vol, le tirage qui donnerait la tourtière donne le trio de piments.
+    const pie = rollFor(3, 3, "pie");
+    k.rng.fn = () => pie;
+    expect(k.race.box("b", 2)).toBeNull();
+    expect(k.log.priv.at(-1)).toEqual({ id: "b", m: { t: "kitem", item: "chili3", n: 3 } });
+    expect(k.race.use("b", false)).toBeNull();
+    expect(k.log.priv.at(-1)!.m).toEqual({ t: "kitem", item: "chili3", n: 2 });
+    expect(k.race.welcome("b")).toContainEqual({ t: "kitem", item: "chili3", n: 2 });
+    expect(k.race.use("b", false)).toBeNull();
+    expect(k.log.priv.at(-1)!.m).toEqual({ t: "kitem", item: "chili3", n: 1 });
+    expect(k.race.use("b", false)).toBeNull();
+    expect(k.log.priv.at(-1)!.m).toEqual({ t: "kitem", item: null });
+    expect(k.race.use("b", false)).toBe("T'as rien dans les mains!");
+    expect(kevs(k, from)).toHaveLength(1);               // les piments : effet local, rien de diffusé
+    // Elle tombe : seul le meneur visé peut s'en dire touché, une fois.
+    k.clock.t = land;
+    from = k.log.msgs.length;
+    k.race.hit("c", { item: "pie", by: "b" });
+    k.race.hit("a", { item: "pie", by: "b" });
+    k.race.hit("a", { item: "pie", by: "b" });
+    expect(k.log.msgs.slice(from)).toEqual([
+      { t: "kev", ev: { k: "hit", by: "b", to: "a", item: "pie" } },
+      { t: "toast", msg: "🥧 B a eu A!" },
+    ]);
+    expect(k.race.box("b", 3)).toBeNull();               // posée : la tourtière est de nouveau possible
+    expect(k.log.priv.at(-1)!.m).toEqual({ t: "kitem", item: "pie" });
+    k.rng.fn = seeded(7);
+    // a passe la ligne : la tourtière va au meneur encore en course.
+    drive(k, ["a"], () => k.log.finishes.length > 0);
+    expect(k.log.finishes.map((f) => f.id)).toEqual(["a"]);
+    from = k.log.msgs.length;
+    expect(k.race.use("b", false)).toBeNull();
+    expect(kevs(k, from)).toEqual([{ k: "pie", from: "b", to: "c", land: k.clock.t + SHOT.pieMs }]);
+    expect(k.race.box("a", 1)).toBeString();             // arrivé : plus d'objets
+  });
+
+  test("piment, laitue, sucre : effets locaux ; un coup de sucre compte une fois par kart", () => {
+    const k = started(["a", "b"]);
+    toBox(k, "a", 5);
+    toBox(k, "b", 1);
+    const from = k.log.msgs.length;
+    give(k, "a", 5, "lettuce"); expect(k.race.use("a", false)).toBeNull();
+    give(k, "a", 6, "chili"); expect(k.race.use("a", false)).toBeNull();
+    give(k, "b", 1, "sugar"); expect(k.race.use("b", false)).toBeNull();
+    expect(kevs(k, from)).toHaveLength(0);
+    k.race.hit("b", { item: "sugar", by: "b" });         // pas soi-même
+    k.race.hit("a", { item: "sugar", by: "b" });
+    k.race.hit("a", { item: "sugar", by: "b" });
+    k.race.hit("b", { item: "sugar", by: "a" });         // a n'a pas de sucre
+    expect(k.log.msgs.slice(from)).toEqual([
+      { t: "kev", ev: { k: "hit", by: "b", to: "a", item: "sugar" } },
+      { t: "toast", msg: "🍬 B a eu A!" },
+    ]);
   });
 });

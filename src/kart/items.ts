@@ -1,7 +1,7 @@
 // Les objets : métadonnées, tirage selon le rang, simulation des projectiles.
 // Pur et déterministe : exécuté à l'identique dans chaque navigateur et sur le serveur.
 import type { ItemKind, Shot } from "../shared";
-import { pointAt, project, surface, type TrackGeom } from "./track";
+import { pointAt, project, surface, wallDist, type TrackGeom } from "./track";
 
 export const ITEMS: Record<ItemKind, { emoji: string; name: string; desc: string }> = {
   chili: { emoji: "🌶️", name: "Piment fort", desc: "Un bon coup de feu : turbo court." },
@@ -42,7 +42,6 @@ export interface ShotSim { x: number; y: number; a: number; hint: number; alive:
 
 const MAX_BOUNCES = 3;
 const WALL_LIMIT_PAD = 0.05;
-const WALL_OFF = 14;        // largeur du hors-piste : le mur commence à w/2 + 14 (voir `surface` dans track.ts)
 const SPROUT_SIGHT = 30;   // m : en deçà, le chou fonce sur sa cible
 const SPROUT_LOOK = 12;    // m : visée devant sur la ligne centrale
 
@@ -77,7 +76,7 @@ export function stepShot(sim: ShotSim, shot: Shot, dt: number, g: TrackGeom, tar
   const c = pointAt(g, q.s, 0);
   const dx = sim.x - c.x, dy = sim.y - c.y, d = Math.hypot(dx, dy) || 1;
   const nx = dx / d, ny = dy / d;
-  const lim = g.def.width / 2 + WALL_OFF - WALL_LIMIT_PAD;
+  const lim = wallDist(g) - WALL_LIMIT_PAD;
   sim.x = c.x + nx * lim; sim.y = c.y + ny * lim;
   const vx = Math.cos(sim.a), vy = Math.sin(sim.a), dot = vx * nx + vy * ny;
   if (dot > 0) sim.a = Math.atan2(vy - 2 * dot * ny, vx - 2 * dot * nx);

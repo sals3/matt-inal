@@ -1,7 +1,8 @@
-// La course côté serveur : garage, grille, feu vert, positions des pilotes, tours et arrivée.
+// La course côté serveur : garage, grille, feu vert, positions des pilotes, tours, objets et arrivée.
 // Aucune dépendance au jeu ni à la base : tout passe par les rappels de `KartRaceOpts`
 // (testable avec une horloge simulée et `autoTick: false`).
-import type { ItemKind, KartEntry, KartId, KartPublic, KartSnap, PilotId, Player, Question, ServerMsg, TrackId } from "../shared";
+import type { ItemKind, KartEntry, KartId, KartPublic, KartSnap, PilotId, Player, Question, ServerMsg, Shot, TrackId } from "../shared";
+import { initShot, ITEMS, rollItem, SHOT, stepShot, type ShotSim } from "./items";
 import { FX, KARTS, VMAX_ABS } from "./physics";
 import {
   advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, GRID, GRID_MAX, isFinished, kartLaps, progress, raceFraction, rankIds, startLap,
@@ -26,6 +27,10 @@ const POS_MIN_MS = 40;         // au plus une position par 40 ms
 const POS_SLACK = 3;           // m tolérés en plus de VMAX_ABS × dt
 const READY_MIN_MS = 3000;     // tout le monde prêt : jamais de feu vert avant startedAt + 3 s
 const LAP_STEP = 20;           // m : un long déplacement accepté est compté par pas d'au plus 20 m (points de passage)
+const BOX_REACH = 8;           // m : une boîte se ramasse à au plus 8 m de la dernière position acceptée
+const BOX_AGAIN_MS = 3000;     // la même boîte, pour le même pilote : pas avant 3 s
+const SYRUP_BACK = 3;          // m : le sirop est déposé derrière le kart
+const HIT_SLACK_MS = 2000;     // marge réseau pour se dire touché par une moutarde, une tourtière ou un sucre
 
 type PosMsg = { x: number; y: number; a: number; v: number; fx: number };
 
@@ -38,7 +43,19 @@ interface Racer {
   lap: LapState;
   finishedAt?: number;   // heure serveur de l'arrivée
   pending?: PosMsg;      // position la plus récente reçue, appliquée au prochain tic
+  item: ItemKind | null; // objet en main : le serveur fait foi
+  n: number;             // utilisations qui restent (3 pour le trio de piments)
+  boxAt: Map<number, number>;   // boîte → heure où ce pilote l'a prise
 }
+
+/** Un tir en jeu (boulette, chou, sirop), simulé jusqu'à `t` (heure serveur). */
+interface LiveShot { shot: Shot; sim: ShotSim; t: number }
+
+/**
+ * Un coup sans projectile (moutarde, tourtière, sucre) : les karts visés (`null` : n'importe qui d'autre, pour le sucre)
+ * peuvent s'en dire touchés jusqu'à `until`, chacun une seule fois.
+ */
+interface Attack { by: string; item: ItemKind; to: string[] | null; until: number; hit: Set<string> }
 
 const round = (n: number, k: number) => Math.round(n * k) / k;
 
@@ -67,6 +84,11 @@ export class KartRace {
   private finished: KartPublic["finished"] = [];
   private endAt: number | null = null;
   private final: KartPublic["final"] = null;
+  private shots = new Map<string, LiveShot>();
+  private shotSeq = 0;
+  private attacks: Attack[] = [];
+  /** Atterrissage de la dernière tourtière lancée : une seule dans les airs à la fois. */
+  private pieLand = 0;
   private ticks = 0;
   private ended = false;
   private stopped = false;
@@ -139,16 +161,77 @@ export class KartRace {
     r.pending = { x: m.x, y: m.y, a: m.a, v: m.v, fx: m.fx };
   }
 
-  box(_id: string, _box: number): string | null { return null; }                       // tâche 8
-  use(_id: string, _back: boolean): string | null { return null; }                     // tâche 8
-  hit(_id: string, _m: { item: ItemKind; shot?: string; by?: string }): void {}        // tâche 8
+  /** Boîte à surprises : à portée, mains vides, pas la même deux fois en 3 s ; l'objet est tiré selon le rang courant. */
+  box(id: string, i: number): string | null {
+    if (this.stopped) return "La course est terminée.";
+    const now = this.o.now();
+    this.sync(now);
+    const r = this.racers.get(id);
+    if (!r) return "Tu regardes cette course-là.";
+    if (now < this.go) return "Attends le feu vert!";
+    this.fresh(r, now);
+    if (r.finishedAt !== undefined) return "Ta course est finie!";
+    const b: TrackGeom["boxes"][number] | undefined = Number.isInteger(i) ? this.g.boxes[i] : undefined;
+    if (!b) return "Cette boîte-là n'existe pas.";
+    if (Math.hypot(b.x - r.x, b.y - r.y) > BOX_REACH) return "Trop loin de la boîte!";
+    if (r.item) return "T'as déjà un objet!";
+    if (now - (r.boxAt.get(i) ?? -Infinity) < BOX_AGAIN_MS) return "Cette boîte-là est vide pour l'instant.";
+    r.boxAt.set(i, now);
+    r.item = rollItem(this.places().get(id)!, this.order.length, this.o.rand, now < this.pieLand);
+    r.n = r.item === "chili3" ? 3 : 1;
+    this.o.publishTo(id, this.itemMsg(r));
+    return null;
+  }
 
-  /** Grille au décompte, instantané un tic sur deux, fin forcée 30 s après le premier humain. */
+  /** Utilise l'objet en main : un tir ou une attaque annoncés à tous, ou un effet local ; la main est renvoyée en privé. */
+  use(id: string, back: boolean): string | null {
+    if (this.stopped) return "La course est terminée.";
+    const now = this.o.now();
+    this.sync(now);
+    const r = this.racers.get(id);
+    if (!r) return "Tu regardes cette course-là.";
+    this.fresh(r, now);
+    if (r.finishedAt !== undefined) return "Ta course est finie!";
+    const item = r.item;
+    if (!item) return "T'as rien dans les mains!";
+    if (--r.n <= 0) r.item = null;
+    this.launch(r, item, back, now);
+    this.o.publishTo(id, this.itemMsg(r));
+    return null;
+  }
+
+  /**
+   * Le navigateur du kart touché le dit. On ne remet pas en doute qui est touché : on vérifie seulement que le tir
+   * (ou l'attaque de l'auteur) existe encore et que l'objet correspond. Un même tir ne compte qu'une fois.
+   */
+  hit(id: string, m: { item: ItemKind; shot?: string; by?: string }): void {
+    if (this.stopped) return;
+    const now = this.o.now();
+    this.sync(now);
+    const r = this.racers.get(id);
+    if (!r || r.bot || !Object.hasOwn(ITEMS, m.item)) return;
+    if (m.shot !== undefined) {
+      const s = this.shots.get(m.shot);
+      if (!s || s.shot.kind !== m.item) return;
+      this.removeShot(s.shot.id, id);
+      this.strike(s.shot.owner, id, s.shot.kind);
+      return;
+    }
+    const a = this.attacks.find((x) =>
+      x.by === m.by && x.item === m.item && now <= x.until && !x.hit.has(id) && (x.to ? x.to.includes(id) : x.by !== id));
+    if (!a) return;
+    a.hit.add(id);
+    this.strike(a.by, id, a.item);
+  }
+
+  /** Grille au décompte, positions en attente, tirs, instantané un tic sur deux, fin forcée 30 s après le premier humain. */
   tick(): void {
     if (this.stopped) return;
     const now = this.o.now();
     this.sync(now);
-    for (const r of this.racers.values()) if (r.pending && now - r.at >= POS_MIN_MS) this.apply(r, now);   // au plus une position par 40 ms
+    for (const r of this.racers.values()) this.fresh(r, now);
+    this.stepShots(now);
+    if (this.attacks.length) this.attacks = this.attacks.filter((a) => now <= a.until);
     if (this.gridFixed && ++this.ticks % 2 === 0) this.o.publish({ t: "karts", at: now, k: this.snaps() });
     if (this.endAt !== null && now >= this.endAt) this.end();
   }
@@ -170,11 +253,13 @@ export class KartRace {
     return r ? this.snap(r, this.places().get(id)!) : null;
   }
 
-  /** À l'ouverture d'un socket pendant la course : l'objet en main et l'instantané courant. */
-  welcome(_id: string): ServerMsg[] {
+  /** À l'ouverture d'un socket pendant la course : l'objet en main, l'instantané courant et les tirs encore en jeu. */
+  welcome(id: string): ServerMsg[] {
     if (this.stopped) return [];
-    const out: ServerMsg[] = [{ t: "kitem", item: null }];   // tâche 8 : l'objet porté
+    const r = this.racers.get(id);
+    const out: ServerMsg[] = [r ? this.itemMsg(r) : { t: "kitem", item: null }];
     if (this.gridFixed) out.push({ t: "karts", at: this.o.now(), k: this.snaps() });
+    for (const { shot } of this.shots.values()) out.push({ t: "kev", ev: { k: "shot", shot } });
     return out;
   }
 
@@ -244,9 +329,15 @@ export class KartRace {
       this.racers.set(id, {
         id, bot: slot < bots.length, x: c.x, y: c.y, a: c.a, v: 0, fx: 0,
         at: this.go, hint: p.i, lap: advanceLap(startLap(), p.s, this.g, this.laps),
+        item: null, n: 0, boxAt: new Map(),
       });
     });
     this.o.onChange();
+  }
+
+  /** Applique la position en attente si la cadence le permet (au plus une par 40 ms). */
+  private fresh(r: Racer, now: number): void {
+    if (r.pending && now - r.at >= POS_MIN_MS) this.apply(r, now);
   }
 
   /** Applique la position en attente : plafonnée en vitesse, tours comptés par le serveur. */
@@ -280,7 +371,7 @@ export class KartRace {
 
   private finish(r: Racer, now: number): void {
     r.finishedAt = now;
-    const place = this.finished.length + 1, time = now - this.go, name = this.entries.get(r.id)?.bot ?? this.names.get(r.id) ?? "Quelqu'un";
+    const place = this.finished.length + 1, time = now - this.go, name = this.nameOf(r.id);
     this.finished.push({ id: r.id, place, time });
     if (!r.bot) this.o.onFinish(r.id, { finish: true, time, prog: 1 }, now - this.o.startedAt);
     this.o.publish({ t: "kev", ev: { k: "finish", id: r.id, place } });
@@ -288,6 +379,83 @@ export class KartRace {
     if (!r.bot && this.endAt === null) this.endAt = now + FINISH_GRACE_MS;
     this.o.onChange();
     this.checkAllFinished();
+  }
+
+  /** L'effet d'un objet utilisé ; chili, chili3 et lettuce n'ont qu'un effet local (rien à annoncer). */
+  private launch(r: Racer, item: ItemKind, back: boolean, now: number): void {
+    const from = { owner: r.id, x: r.x, y: r.y, a: r.a, at: now };
+    if (item === "meatball") this.addShot({ ...from, kind: "meatball", a: back ? r.a + Math.PI : r.a });
+    else if (item === "sprout") {
+      const target = this.ahead(r.id).at(-1);   // le kart juste devant ; personne devant : il part tout droit
+      this.addShot({ ...from, kind: "sprout", ...(target === undefined ? {} : { target }) });
+    } else if (item === "syrup") {
+      this.addShot({ ...from, kind: "syrup", x: r.x - Math.cos(r.a) * SYRUP_BACK, y: r.y - Math.sin(r.a) * SYRUP_BACK });
+    } else if (item === "mustard") {
+      const to = this.ahead(r.id);
+      this.attacks.push({ by: r.id, item, to, until: now + SHOT.mustardMs + HIT_SLACK_MS, hit: new Set() });
+      this.o.publish({ t: "kev", ev: { k: "mustard", from: r.id, to: [...to] } });
+    } else if (item === "pie") {
+      const to = this.ahead(r.id)[0];           // le meneur ; personne devant : elle tombe dans le vide
+      if (to === undefined) return;
+      const land = now + SHOT.pieMs;
+      this.pieLand = Math.max(this.pieLand, land);
+      this.attacks.push({ by: r.id, item, to: [to], until: land + HIT_SLACK_MS, hit: new Set() });
+      this.o.publish({ t: "kev", ev: { k: "pie", from: r.id, to, land } });
+    } else if (item === "sugar") {              // effet local, mais ceux qu'il bouscule s'en disent touchés
+      this.attacks.push({ by: r.id, item, to: null, until: now + SHOT.sugarMs + HIT_SLACK_MS, hit: new Set() });
+    }
+  }
+
+  /**
+   * Karts encore en course devant `id` dans le classement courant, du meneur au plus proche. Les arrivés comptent
+   * dans le classement mais ne sont plus visés ; comme ils sont classés en tête, le plus proche devant est toujours
+   * soit le kart juste devant, soit personne.
+   */
+  private ahead(id: string): string[] {
+    const rank = this.ranking();
+    return rank.slice(0, rank.indexOf(id)).filter((x) => this.racers.get(x)!.finishedAt === undefined);
+  }
+
+  private addShot(s: Omit<Shot, "id">): void {
+    const shot: Shot = { id: `s${++this.shotSeq}`, ...s };
+    this.shots.set(shot.id, { shot, sim: initShot(shot, this.g), t: shot.at });
+    this.o.publish({ t: "kev", ev: { k: "shot", shot } });
+  }
+
+  /** Fait avancer les tirs jusqu'à `now` par pas d'au plus un tic (stepShot ne plafonne pas dt) ; fin de vie → gone. */
+  private stepShots(now: number): void {
+    for (const [id, s] of this.shots) {
+      const n = Math.ceil((now - s.t) / TICK_MS);
+      if (n <= 0) continue;
+      const dt = (now - s.t) / n / 1000;
+      for (let k = 0; k < n && s.sim.alive; k++) {
+        stepShot(s.sim, s.shot, dt, this.g, s.shot.target === undefined ? undefined : this.racers.get(s.shot.target));
+        // Tâche 9 : les coups sur les bots se détectent ici, à chaque pas (SHOT.hitRadius) → removeShot + strike.
+      }
+      s.t = now;
+      if (!s.sim.alive) this.removeShot(id);
+    }
+  }
+
+  private removeShot(id: string, hit?: string): void {
+    this.shots.delete(id);
+    this.o.publish({ t: "kev", ev: hit === undefined ? { k: "gone", id } : { k: "gone", id, hit } });
+  }
+
+  /** Annonce un coup et le raconte dans le fil : « 🥬 Kevin a eu Julie! ». */
+  private strike(by: string, to: string, item: ItemKind): void {
+    const e = ITEMS[item].emoji;
+    this.o.publish({ t: "kev", ev: { k: "hit", by, to, item } });
+    this.o.publish({ t: "toast", msg: by === to ? `${e} ${this.nameOf(to)} a eu… ${this.nameOf(to)}!` : `${e} ${this.nameOf(by)} a eu ${this.nameOf(to)}!` });
+  }
+
+  private nameOf(id: string): string {
+    return this.entries.get(id)?.bot ?? this.names.get(id) ?? "Quelqu'un";
+  }
+
+  /** La main d'un pilote, pour lui seul (n : piments qui restent du trio). */
+  private itemMsg(r: Racer): ServerMsg {
+    return r.item === "chili3" ? { t: "kitem", item: r.item, n: r.n } : { t: "kitem", item: r.item };
   }
 
   /** Tous les humains encore là sont arrivés : la course est finie. */
