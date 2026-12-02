@@ -1,7 +1,7 @@
 // La physique d'un kart : pure, sans DOM, déterministe. Tourne dans le navigateur (son propre kart)
 // comme sur le serveur (bots). Mètres et secondes pour le mouvement, millisecondes pour les effets.
 import type { KartId } from "../shared";
-import { pointAt, project, surface, type Surface, type TrackGeom } from "./track";
+import { pointAt, project, surface, wallDist, type Surface, type TrackGeom } from "./track";
 
 export const KARTS: Record<KartId, { name: string; emoji: string; vmax: number; accel: number; turn: number; stars: [number, number, number] }> = {
   chariot: { name: "Le Chariot d'épicerie", emoji: "🛒", vmax: 30, accel: 11, turn: 1.9, stars: [3, 1, 2] },
@@ -29,7 +29,6 @@ const OVER_CAP = 14;         // m/s² de perte quand on dépasse le plafond (hor
 const OFF_CAP = 0.45, CURB_CAP = 0.85, STICKY_CAP = 0.4, SUGAR_MUL = 1.25;
 const SPARK1_MS = 800, SPARK2_MS = 1800;
 const WALL_LIMIT_PAD = 0.05; // m : on replace le kart juste en deçà du mur
-const WALL_OFF = 14 + 1.5;   // bande de bordure + hors-piste (voir track.ts)
 
 export function newKart(pose: { x: number; y: number; a: number }): KartPhys {
   return {
@@ -144,7 +143,7 @@ export function stepKart(k: KartPhys, inp: Input, dtIn: number, now: number, g: 
     // centrale : indépendant du signe de `off` (épingles où la projection peut basculer de côté).
     const c = pointAt(g, k.s, 0);
     const dx = k.x - c.x, dy = k.y - c.y, d = Math.hypot(dx, dy) || 1;
-    const lim = g.def.width / 2 + WALL_OFF - WALL_LIMIT_PAD;
+    const lim = wallDist(g) - WALL_LIMIT_PAD;
     k.x = c.x + (dx / d) * lim; k.y = c.y + (dy / d) * lim;
     k.v *= -0.3;
     cancelDrift(k);

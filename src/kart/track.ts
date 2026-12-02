@@ -203,6 +203,11 @@ export function surface(g: TrackGeom, off: number): Surface {
   return "wall";
 }
 
+// Distance de la ligne centrale au mur (la bordure est comprise dans le hors-piste) : seule source de vérité.
+export function wallDist(g: TrackGeom): number {
+  return g.def.width / 2 + OFF_ROAD;
+}
+
 // Grille : 2 colonnes décalées, derrière la ligne de départ (rangées tous les 7 m).
 export function gridSlot(g: TrackGeom, slot: number): { x: number; y: number; a: number } {
   const row = Math.floor(slot / 2), right = slot % 2 === 0;

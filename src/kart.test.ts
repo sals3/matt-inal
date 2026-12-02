@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gridSlot, pointAt, project, surface, trackGeom } from "./kart/track";
+import { gridSlot, pointAt, project, surface, trackGeom, wallDist } from "./kart/track";
 import { FX, KARTS, kartFx, newKart, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
 import { advanceLap, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type LapState } from "./kart/rules";
 import { SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
@@ -89,6 +89,22 @@ describe("physique d'un kart", () => {
     const before = k.boostUntil; k.spinUntil = 5000;
     run(k, { up: true, left: true, drift: true }, 1 / 60, "lunch", 2000);
     expect(k.boostUntil).toBe(before); expect(k.driftDir).toBe(0);
+  });
+  test("le mur arrête le kart juste en deçà de wallDist, sans le téléporter", () => {
+    for (const id of ["cafeteria", "cabane"] as const) {
+      const tg = trackGeom(id), wd = wallDist(tg);
+      for (const side of [1, -1]) {
+        const k = newKart(pointAt(tg, 10, 5 * side)); k.v = 40; k.a += (Math.PI / 2) * side * -1;
+        let hit = false;
+        for (let i = 0; i < 120 && !hit; i++) {
+          stepKart(k, { up: true, down: false, left: false, right: false, drift: false }, 1 / 60, i * 16.7, tg, "chariot");
+          hit = k.v < 0;
+        }
+        expect(hit).toBe(true);
+        expect(k.surf).not.toBe("wall");
+        expect(Math.abs(k.off)).toBeGreaterThanOrEqual(wd - 1.5); expect(Math.abs(k.off)).toBeLessThanOrEqual(wd);
+      }
+    }
   });
   test("un mur en plein dérapage chargé ne donne pas de mini-turbo", () => {
     const k = at(10); k.v = 25; run(k, { up: true, left: true, drift: true }, 2);
