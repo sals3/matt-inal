@@ -204,7 +204,7 @@ export function scoreQuestion(q: Question, answers: RawAnswer[]): Reveal {
       detail[id] = "🤖 A quitté le quiz en mode cerveau strict";
     } else if (a.away) {
       detail[id] += " · 🤖 A quitté le quiz (pas de bonus vitesse)";
-    } else if ((points[id] ?? 0) > 0 && q.type !== "kart") {
+    } else if ((points[id] ?? 0) > 0) {
       points[id]! += BRAIN_BONUS * mult;
       detail[id] += " · 🧠 Prime cerveau";
     }
