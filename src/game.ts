@@ -149,8 +149,11 @@ export class Game {
   leave(playerId: string) {
     const p = this.presence.get(playerId);
     if (!p) return;
-    if (p.sockets <= 1) this.presence.delete(playerId);
-    else p.sockets--;
+    if (p.sockets <= 1) {
+      this.presence.delete(playerId);
+      // 🏎️ Parti pour de bon : il garde son kart, mais on ne l'attend plus (départ avancé, fin de course).
+      this.kart?.leave(playerId);
+    } else p.sockets--;
     this.broadcast();
   }
   rename(player: Player) {

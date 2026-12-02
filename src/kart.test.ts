@@ -207,7 +207,7 @@ describe("la course côté serveur", () => {
       onFinish: (id, run, at) => log.finishes.push({ id, run, at }),
       onEnd: () => log.ends++, onChange: () => log.changes++, autoTick,
     });
-    return { race, clock, log, g: trackGeom("cafeteria") };
+    return { race, clock, log, g: trackGeom(q.data.track!) };
   }
   type Setup = ReturnType<typeof setup>;
   const readyAll = ({ race }: Setup, ids: string[]) => { for (const id of ids) expect(race.pick(id, "taco", "lunch", true)).toBeNull(); };
@@ -304,9 +304,14 @@ describe("la course côté serveur", () => {
     k.clock.t = go - 500;
     k.race.tick();
     k.race.pos("a", posAt(k.g, sOf(k, "a") + 10));
-    const me = k.race.selfState("a")!;
+    k.race.tick();
+    let me = k.race.selfState("a")!;
     expect(Math.hypot(me.x - slot.x, me.y - slot.y)).toBeLessThan(0.1);
     expect(me.v).toBe(0);
+    k.clock.t = go + 100;                                // pas gardée en attente pour après le feu vert
+    k.race.tick();
+    me = k.race.selfState("a")!;
+    expect(Math.hypot(me.x - slot.x, me.y - slot.y)).toBeLessThan(0.1);
   });
 
   test("pas de téléportation", () => {
@@ -316,19 +321,138 @@ describe("la course côté serveur", () => {
     const s0 = sOf(k, "a"), start = k.race.selfState("a")!;
     k.clock.t = go + 1000;
     k.race.pos("a", posAt(k.g, s0 + 200));                // à ~200 m : plus que 46 m/s × 1 s + 3 m
+    k.race.tick();
     let me = k.race.selfState("a")!;
     expect(Math.hypot(me.x - start.x, me.y - start.y)).toBeLessThan(0.1);
     const p20 = posAt(k.g, s0 + 20);
     k.race.pos("a", p20);                                // à ~20 m : accepté
+    k.race.tick();
     me = k.race.selfState("a")!;
     expect(me.x).toBeCloseTo(p20.x, 1); expect(me.y).toBeCloseTo(p20.y, 1); expect(me.v).toBe(40);
-    k.clock.t += 10;                                     // au plus une position par 40 ms
-    k.race.pos("a", posAt(k.g, s0 + 20.4));
+    k.clock.t += 10;                                     // au plus une position par 40 ms : elle attend
+    const p21 = posAt(k.g, s0 + 21), p22 = posAt(k.g, s0 + 22);
+    k.race.pos("a", p21);
+    k.race.tick();
     expect(k.race.selfState("a")!.x).toBeCloseTo(p20.x, 1);
-    k.clock.t += 40;
-    const p22 = posAt(k.g, s0 + 22);
-    k.race.pos("a", p22);
+    k.race.pos("a", p22);                                // la plus récente remplace celle en attente
+    k.clock.t += 30;                                     // 40 ms après la dernière acceptée
+    k.race.tick();
     expect(k.race.selfState("a")!.x).toBeCloseTo(p22.x, 1);
+  });
+
+  test("rafale après un gel réseau : la position la plus récente l'emporte, aucun tour perdu", () => {
+    const k = setup(["a", "b"], { laps: 1 });
+    readyAll(k, ["a", "b"]);
+    k.clock.t = k.race.publicState().go;
+    const s0 = sOf(k, "a");
+    let s = s0;
+    const next = () => { k.clock.t += 50; s += 1.5; return { ...posAt(k.g, s), v: 30 }; };   // 30 m/s, une position par 50 ms
+    const send = (m: ReturnType<typeof next>) => { k.race.pos("a", m); k.race.tick(); };
+    while (s < k.g.len + k.g.cps[2]! - 40) send(next());
+    // Gel d'une seconde : le serveur ne reçoit rien, puis les 20 positions arrivent d'un coup.
+    const queued = Array.from({ length: 20 }, () => { const m = next(); k.race.tick(); return m; });
+    for (const m of queued) k.race.pos("a", m);
+    k.race.tick();
+    const last = queued[queued.length - 1]!;
+    let me = k.race.selfState("a")!;
+    expect(Math.hypot(me.x - last.x, me.y - last.y)).toBeLessThan(0.1);
+    let behind = 0, worst = 0;
+    while (!k.log.finishes.length && s < s0 + 2.5 * k.g.len) {
+      const m = next();
+      send(m);
+      me = k.race.selfState("a")!;
+      behind = Math.hypot(me.x - m.x, me.y - m.y) > 0.1 ? behind + 1 : 0;
+      worst = Math.max(worst, behind);
+    }
+    expect(worst).toBeLessThanOrEqual(2);                // jamais figé plus de ~100 ms
+    expect(k.log.finishes).toHaveLength(1);
+    expect(s - s0).toBeLessThan(k.g.len + 60);           // un tour (plus le bout de grille), pas deux
+  });
+
+  test("un long déplacement accepté compte quand même le point de passage franchi", () => {
+    const k = setup(["a", "b"], { laps: 1 });
+    readyAll(k, ["a", "b"]);
+    k.clock.t = k.race.publicState().go;
+    const s0 = sOf(k, "a");
+    let s = s0;
+    const send = (ds: number, ms: number) => { k.clock.t += ms; s += ds; k.race.pos("a", { ...posAt(k.g, s), v: 40 }); k.race.tick(); };
+    while (s < k.g.len + k.g.cps[3]! - 35) send(2, 50);
+    send(70, 1500);                                      // ≤ 46 m/s × 1,5 s + 3 m : de cp3 − 35 à cp3 + 35 d'un coup
+    const me = k.race.selfState("a")!, p = posAt(k.g, s);
+    expect(Math.hypot(me.x - p.x, me.y - p.y)).toBeLessThan(0.1);
+    while (!k.log.finishes.length && s < s0 + 2.5 * k.g.len) send(2, 50);
+    expect(k.log.finishes).toHaveLength(1);
+    expect(s - s0).toBeLessThan(k.g.len + 60);           // cp3 compté : arrivée au premier passage de la ligne
+  });
+
+  test("sauter par-dessus le mur ne compte pas les points de passage sautés", () => {
+    // La Cabane : de s = 382 à s = 774, 77 m à vol d'oiseau mais 392 m de piste (4 points de passage).
+    const k = setup(["a", "b"], { track: "cabane", laps: 1 });
+    readyAll(k, ["a", "b"]);
+    k.clock.t = k.race.publicState().go;
+    let s = sOf(k, "a");
+    const send = (ds: number, ms: number) => { k.clock.t += ms; s += ds; k.race.pos("a", { ...posAt(k.g, s), v: 40 }); k.race.tick(); };
+    while (s < k.g.len + 382) send(2, 50);
+    send(k.g.len + 774 - s, 1800);                       // sous le plafond de vitesse : accepté…
+    const me = k.race.selfState("a")!, p = posAt(k.g, s);
+    expect(Math.hypot(me.x - p.x, me.y - p.y)).toBeLessThan(0.1);
+    while (s < 2 * k.g.len + 40) send(2, 50);            // …mais la ligne ne compte pas
+    expect(k.log.finishes).toHaveLength(0);
+  });
+
+  test("parti du garage : il ne bloque plus le départ avancé", () => {
+    const k = setup(["a", "b", "c"]);
+    k.race.leave("b");
+    k.clock.t = 1000;
+    expect(k.race.pick("a", "taco", "lunch", true)).toBeNull();
+    expect(k.race.publicState().go).toBe(GARAGE_MS + COUNTDOWN_MS);   // c n'est pas prêt
+    k.clock.t = 2000;
+    expect(k.race.pick("c", "sushi", "lunch", true)).toBeNull();
+    expect(k.race.publicState().go).toBe(6000);                       // on n'attend pas b
+    expect(k.race.publicState().order).toHaveLength(8);
+    // Les autres sont prêts, puis le dernier pas prêt s'en va : le départ avance.
+    const k2 = setup(["a", "b"]);
+    expect(k2.race.pick("a", "taco", "lunch", true)).toBeNull();
+    k2.clock.t = 1500;
+    k2.race.leave("b");
+    expect(k2.race.publicState().go).toBe(5500);
+    // Il revient au garage : on l'attend de nouveau.
+    const k3 = setup(["a", "b"]);
+    k3.race.leave("b");
+    k3.race.join(player("b"));
+    expect(k3.race.pick("a", "taco", "lunch", true)).toBeNull();
+    expect(k3.race.publicState().go).toBe(GARAGE_MS + COUNTDOWN_MS);
+  });
+
+  test("parti en pleine course : il ne bloque plus la fin, il garde son kart", () => {
+    const start = () => {
+      const k = setup(["a", "b"], { laps: 1 });
+      readyAll(k, ["a", "b"]);
+      k.clock.t = k.race.publicState().go;
+      return k;
+    };
+    // b roule un peu puis s'en va ; a arrive : fin tout de suite.
+    const k = start();
+    drive(k, ["a", "b"], () => false, 20);
+    k.race.leave("b");
+    expect(k.log.ends).toBe(0);
+    drive(k, ["a"], () => k.log.finishes.length > 0);
+    expect(k.log.ends).toBe(1);
+    expect(k.clock.t).toBeLessThan(k.race.publicState().endAt!);
+    expect(k.race.publicState().order).toContain("b");
+    expect(k.race.results().map((r) => r.id)).toEqual(["b"]);        // noté selon sa progression
+    // a arrive d'abord, b s'en va ensuite : fin au départ de b.
+    const k2 = start();
+    drive(k2, ["a"], () => k2.log.finishes.length > 0);
+    expect(k2.log.ends).toBe(0);
+    k2.race.leave("b");
+    expect(k2.log.ends).toBe(1);
+    // b revient en pleine course : on l'attend de nouveau.
+    const k3 = start();
+    k3.race.leave("b");
+    k3.race.join(player("b"));
+    drive(k3, ["a"], () => k3.log.finishes.length > 0);
+    expect(k3.log.ends).toBe(0);
   });
 
   test("arrivée : onFinish avec le temps depuis le feu vert, puis fin 30 s après le premier", () => {
@@ -449,8 +573,10 @@ describe("la course côté serveur", () => {
     const s = sOf(k, "a"), p = posAt(k.g, s + 2);
     k.clock.t += 50;
     k.race.pos("a", { ...p, v: 31.5, fx: FX.DRIFT });
+    k.race.tick();
     k.clock.t += 50;
     k.race.pos("a", posAt(k.g, s + 300));                // rejetée
+    k.race.tick();
     const me = k.race.selfState("a")!;
     expect(me.id).toBe("a");
     expect(me.x).toBeCloseTo(p.x, 1); expect(me.y).toBeCloseTo(p.y, 1); expect(me.a).toBeCloseTo(p.a, 2);

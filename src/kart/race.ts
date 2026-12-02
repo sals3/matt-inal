@@ -25,6 +25,9 @@ const TICK_MS = 1000 / 30;     // 30 tics par seconde, un instantané sur deux (
 const POS_MIN_MS = 40;         // au plus une position par 40 ms
 const POS_SLACK = 3;           // m tolérés en plus de VMAX_ABS × dt
 const READY_MIN_MS = 3000;     // tout le monde prêt : jamais de feu vert avant startedAt + 3 s
+const LAP_STEP = 20;           // m : un long déplacement accepté est compté par pas d'au plus 20 m (points de passage)
+
+type PosMsg = { x: number; y: number; a: number; v: number; fx: number };
 
 /** Un kart sur la grille : dernière position acceptée et tours comptés par le serveur. */
 interface Racer {
@@ -34,6 +37,7 @@ interface Racer {
   hint: number;          // échantillon de la dernière projection (accélère project)
   lap: LapState;
   finishedAt?: number;   // heure serveur de l'arrivée
+  pending?: PosMsg;      // position la plus récente reçue, appliquée au prochain tic
 }
 
 const round = (n: number, k: number) => Math.round(n * k) / k;
@@ -55,6 +59,8 @@ export class KartRace {
   private entries = new Map<string, KartEntry>();
   /** Noms des humains (pour le fil) ; les bots ont le leur dans `entries`. */
   private names = new Map<string, string>();
+  /** Humains dont le dernier onglet s'est fermé : ils ne bloquent ni le départ avancé ni la fin de course. */
+  private gone = new Set<string>();
   private order: string[] = [];
   private gridFixed = false;
   private racers = new Map<string, Racer>();
@@ -81,8 +87,24 @@ export class KartRace {
   join(p: Player): void {
     if (this.stopped) return;
     this.sync(this.o.now());
+    this.gone.delete(p.id);   // revenu : on l'attend de nouveau (au garage comme en course)
     if (this.gridFixed || this.entries.has(p.id)) return;
     if (this.add(p)) this.o.onChange();
+  }
+
+  /** Dernier onglet fermé : il garde sa place et son kart, mais on ne l'attend plus. */
+  leave(id: string): void {
+    if (this.stopped || !this.entries.has(id) || this.entries.get(id)!.bot) return;
+    const now = this.o.now();
+    this.sync(now);
+    this.gone.add(id);
+    if (!this.gridFixed) {
+      const go = this.go;
+      this.checkReady(now);
+      if (this.go !== go) this.o.onChange();
+    } else {
+      this.checkAllFinished();
+    }
   }
 
   pick(id: string, pilot: PilotId, kart: KartId, ready?: boolean): string | null {
@@ -96,34 +118,25 @@ export class KartRace {
     e.pilot = pilot;
     e.kart = kart;
     if (ready !== undefined) e.ready = !!ready;
-    // Tout le monde est prêt : on passe au décompte sans attendre la fin du garage.
-    if ([...this.entries.values()].every((x) => x.ready)) {
-      this.go = Math.min(this.go, Math.max(now + COUNTDOWN_MS, this.o.startedAt + READY_MIN_MS));
-      this.sync(now);
-    }
+    this.checkReady(now);
     this.o.onChange();
     return null;
   }
 
   /* ----- Course ----- */
 
-  /** Position envoyée par le navigateur d'un pilote : plafonnée en vitesse, tours comptés par le serveur. */
-  pos(id: string, m: { x: number; y: number; a: number; v: number; fx: number }): void {
+  /**
+   * Position envoyée par le navigateur d'un pilote. Gardée en attente et appliquée au prochain tic :
+   * la plus récente l'emporte, si bien qu'une rafale après un gel réseau se résume à sa dernière position.
+   */
+  pos(id: string, m: PosMsg): void {
     if (this.stopped) return;
     const now = this.o.now();
     this.sync(now);
     const r = this.racers.get(id);
     if (!r || r.bot || r.finishedAt !== undefined || now < this.go) return;
     if (![m.x, m.y, m.a, m.v, m.fx].every(Number.isFinite)) return;
-    const dt = now - r.at;
-    if (dt < POS_MIN_MS) return;
-    if (Math.hypot(m.x - r.x, m.y - r.y) > (VMAX_ABS * dt) / 1000 + POS_SLACK) return;   // pas de téléportation
-    const p = project(this.g, m.x, m.y, r.hint);
-    Object.assign(r, {
-      x: m.x, y: m.y, a: m.a, v: Math.max(-VMAX_ABS, Math.min(VMAX_ABS, m.v)), fx: m.fx & (FX.DONE - 1),
-      at: now, hint: p.i, lap: advanceLap(r.lap, p.s, this.g, this.laps),
-    });
-    if (isFinished(r.lap, this.laps)) this.finish(r, now);
+    r.pending = { x: m.x, y: m.y, a: m.a, v: m.v, fx: m.fx };
   }
 
   box(_id: string, _box: number): string | null { return null; }                       // tâche 8
@@ -135,6 +148,7 @@ export class KartRace {
     if (this.stopped) return;
     const now = this.o.now();
     this.sync(now);
+    for (const r of this.racers.values()) if (r.pending && now - r.at >= POS_MIN_MS) this.apply(r, now);   // au plus une position par 40 ms
     if (this.gridFixed && ++this.ticks % 2 === 0) this.o.publish({ t: "karts", at: now, k: this.snaps() });
     if (this.endAt !== null && now >= this.endAt) this.end();
   }
@@ -198,6 +212,14 @@ export class KartRace {
     return true;
   }
 
+  /** Tous les humains présents sont prêts : on passe au décompte sans attendre la fin du garage. */
+  private checkReady(now: number): void {
+    const present = [...this.entries].filter(([id]) => !this.gone.has(id));
+    if (!present.length || !present.every(([, e]) => e.ready)) return;
+    this.go = Math.min(this.go, Math.max(now + COUNTDOWN_MS, this.o.startedAt + READY_MIN_MS));
+    this.sync(now);
+  }
+
   /** La grille se fixe au début du décompte (go − COUNTDOWN_MS). */
   private sync(now: number): void {
     if (!this.gridFixed && now >= this.go - COUNTDOWN_MS) this.fixGrid();
@@ -227,6 +249,35 @@ export class KartRace {
     this.o.onChange();
   }
 
+  /** Applique la position en attente : plafonnée en vitesse, tours comptés par le serveur. */
+  private apply(r: Racer, now: number): void {
+    const m = r.pending!;
+    r.pending = undefined;
+    const cap = (VMAX_ABS * (now - r.at)) / 1000 + POS_SLACK;
+    if (Math.hypot(m.x - r.x, m.y - r.y) > cap) return;   // pas de téléportation : on garde l'ancienne
+    const p = project(this.g, m.x, m.y, r.hint);
+    Object.assign(r, {
+      x: m.x, y: m.y, a: m.a, v: Math.max(-VMAX_ABS, Math.min(VMAX_ABS, m.v)), fx: m.fx & (FX.DONE - 1),
+      at: now, hint: p.i, lap: this.advance(r.lap, p.s, cap),
+    });
+    if (isFinished(r.lap, this.laps)) this.finish(r, now);
+  }
+
+  /**
+   * Avance les tours vers l'avant par pas d'au plus LAP_STEP : un long déplacement accepté ne saute pas de point
+   * de passage. Seulement si la distance LE LONG DE LA PISTE tient elle aussi sous le plafond `cap` : un saut
+   * par-dessus le mur (court à vol d'oiseau, long sur la piste) ne compte pas les points de passage sautés.
+   */
+  private advance(st: LapState, s: number, cap: number): LapState {
+    const { len } = this.g, from = st.s;
+    const ds = (((s - from) % len) + len) % len;   // distance vers l'avant
+    if (ds > LAP_STEP && ds <= Math.min(cap, len / 2)) {
+      const n = Math.ceil(ds / LAP_STEP);
+      for (let k = 1; k < n; k++) st = advanceLap(st, (from + (ds * k) / n) % len, this.g, this.laps);
+    }
+    return advanceLap(st, s, this.g, this.laps);
+  }
+
   private finish(r: Racer, now: number): void {
     r.finishedAt = now;
     const place = this.finished.length + 1, time = now - this.go, name = this.entries.get(r.id)?.bot ?? this.names.get(r.id) ?? "Quelqu'un";
@@ -236,8 +287,13 @@ export class KartRace {
     this.o.publish({ t: "toast", msg: place === 1 ? `🏁 ${name} gagne le Grand Prix!` : `🏁 ${name} arrive ${place}e.` });
     if (!r.bot && this.endAt === null) this.endAt = now + FINISH_GRACE_MS;
     this.o.onChange();
-    const humans = [...this.racers.values()].filter((x) => !x.bot);
-    if (humans.length && humans.every((x) => x.finishedAt !== undefined)) this.end();
+    this.checkAllFinished();
+  }
+
+  /** Tous les humains encore là sont arrivés : la course est finie. */
+  private checkAllFinished(): void {
+    const present = [...this.racers.values()].filter((x) => !x.bot && !this.gone.has(x.id));
+    if (present.length && present.every((x) => x.finishedAt !== undefined)) this.end();
   }
 
   private end(): void {
