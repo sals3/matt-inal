@@ -2,7 +2,7 @@
 // Aucune dépendance au jeu ni à la base : tout passe par les rappels de `KartRaceOpts`
 // (testable avec une horloge simulée et `autoTick: false`).
 import type { ItemKind, KartEntry, KartId, KartPublic, KartSnap, PilotId, Player, Question, ServerMsg, Shot, TrackId } from "../shared";
-import { initShot, ITEMS, rollItem, SHOT, stepShot, type ShotSim } from "./items";
+import { initShot, ITEMS, rollItem, SHOT, SHOT_STEP_MS, stepShot, type ShotSim } from "./items";
 import { FX, KARTS, VMAX_ABS } from "./physics";
 import {
   advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, GRID, GRID_MAX, isFinished, kartLaps, progress, raceFraction, rankIds, startLap,
@@ -48,7 +48,7 @@ interface Racer {
   boxAt: Map<number, number>;   // boîte → heure où ce pilote l'a prise
 }
 
-/** Un tir en jeu (boulette, chou, sirop), simulé jusqu'à `t` (heure serveur). */
+/** Un tir en jeu (boulette, chou, sirop), simulé jusqu'à `t` = shot.at + k × SHOT_STEP_MS (heure serveur). */
 interface LiveShot { shot: Shot; sim: ShotSim; t: number }
 
 /**
@@ -161,7 +161,10 @@ export class KartRace {
     r.pending = { x: m.x, y: m.y, a: m.a, v: m.v, fx: m.fx };
   }
 
-  /** Boîte à surprises : à portée, mains vides, pas la même deux fois en 3 s ; l'objet est tiré selon le rang courant. */
+  /**
+   * Boîte à surprises : à portée, mains vides, pas la même deux fois en 3 s ; l'objet est tiré selon le rang courant.
+   * La raison d'un refus sert aux tests : server.ts ne la renvoie pas (traverser une rangée en portant un objet, c'est normal).
+   */
   box(id: string, i: number): string | null {
     if (this.stopped) return "La course est terminée.";
     const now = this.o.now();
@@ -422,18 +425,19 @@ export class KartRace {
     this.o.publish({ t: "kev", ev: { k: "shot", shot } });
   }
 
-  /** Fait avancer les tirs jusqu'à `now` par pas d'au plus un tic (stepShot ne plafonne pas dt) ; fin de vie → gone. */
+  /**
+   * Fait avancer les tirs à pas fixe (SHOT_STEP_MS) jusqu'à `now` ; le reste attend le prochain tic, si bien que l'état
+   * ne dépend pas du rythme des tics (comme dans les navigateurs). Fin de vie → gone.
+   */
   private stepShots(now: number): void {
     for (const [id, s] of this.shots) {
-      const n = Math.ceil((now - s.t) / TICK_MS);
-      if (n <= 0) continue;
-      const dt = (now - s.t) / n / 1000;
-      for (let k = 0; k < n && s.sim.alive; k++) {
-        stepShot(s.sim, s.shot, dt, this.g, s.shot.target === undefined ? undefined : this.racers.get(s.shot.target));
-        // Tâche 9 : les coups sur les bots se détectent ici, à chaque pas (SHOT.hitRadius) → removeShot + strike.
+      while (s.sim.alive && this.shots.has(id) && now - s.t >= SHOT_STEP_MS) {
+        stepShot(s.sim, s.shot, SHOT_STEP_MS / 1000, this.g, s.shot.target === undefined ? undefined : this.racers.get(s.shot.target));
+        s.t += SHOT_STEP_MS;
+        // Tâche 9 : les coups sur les bots se détectent ici, à chaque pas (SHOT.hitRadius) → removeShot + strike ;
+        // un tir retiré de `shots` n'avance plus (condition de la boucle) et n'aura pas de deuxième gone.
       }
-      s.t = now;
-      if (!s.sim.alive) this.removeShot(id);
+      if (!s.sim.alive && this.shots.has(id)) this.removeShot(id);
     }
   }
 

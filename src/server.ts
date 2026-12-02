@@ -377,7 +377,7 @@ server = Bun.serve<WsData, any>({
         if (!kart) return;
         if (msg.t === "kpick") reply(kart.pick(me.id, msg.pilot, msg.kart, msg.ready === undefined ? undefined : !!msg.ready));
         else if (msg.t === "kpos") kart.pos(me.id, { x: Number(msg.x), y: Number(msg.y), a: Number(msg.a), v: Number(msg.v), fx: Number(msg.fx) });
-        else if (msg.t === "kbox") reply(kart.box(me.id, Number(msg.box)));
+        else if (msg.t === "kbox") kart.box(me.id, Number(msg.box));   // refus silencieux : passer une rangée en portant un objet, c'est normal
         else if (msg.t === "kuse") reply(kart.use(me.id, !!msg.back));
         else kart.hit(me.id, { item: msg.item, shot: msg.shot === undefined ? undefined : String(msg.shot), by: msg.by === undefined ? undefined : String(msg.by) });
       }

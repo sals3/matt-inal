@@ -15,6 +15,12 @@ export const ITEMS: Record<ItemKind, { emoji: string; name: string; desc: string
   pie: { emoji: "🥧", name: "Tourtière volante", desc: "Vole jusqu'au meneur et lui tombe dessus." },
 };
 
+/**
+ * Pas fixe de la simulation des tirs, compté depuis `shot.at` : le serveur et chaque navigateur avancent un tir par pas
+ * de cette durée exactement (le reste attend le pas suivant), si bien qu'au même instant simulé tous ont le même état.
+ */
+export const SHOT_STEP_MS = 1000 / 30;
+
 export const SHOT = { meatballSpeed: 55, sproutSpeed: 48, meatballMs: 8000, syrupMs: 40_000, hitRadius: 2.2, pieMs: 2500, mustardMs: 3000, sugarMs: 6000, spinMs: 1200, stickyMs: 1500 };
 
 export function itemTier(rank: number, total: number): "head" | "middle" | "back" {

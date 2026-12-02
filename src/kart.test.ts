@@ -742,6 +742,27 @@ describe("la course côté serveur", () => {
     expect(k.log.msgs.length).toBe(n);
   });
 
+  test("tirs à pas fixe : la même boulette sous deux rythmes de tics a le même état au même instant simulé", () => {
+    const run = (gap: (i: number) => number) => {
+      const k = started(["a", "b"]);
+      toBox(k, "a", 1);
+      give(k, "a", 1, "meatball");
+      k.clock.t += 50;
+      const p = posAt(k.g, k.g.boxes[1]!.s);
+      k.race.pos("a", { ...p, a: p.a + 0.5 });           // en biais : elle tape le mur
+      expect(k.race.use("a", false)).toBeNull();
+      const shot = shotOf(kevs(k).at(-1)), end = shot.at + 1500;
+      for (let i = 0; k.clock.t < end; i++) { k.clock.t = Math.min(end, k.clock.t + gap(i)); k.race.tick(); }
+      return k.race["shots"].get(shot.id)!;
+    };
+    const steady = run((i) => (i % 3 === 2 ? 34 : 33));    // Date.now() + setInterval(…, 33,3) : 33, 33, 34…
+    const jittery = run((i) => [34, 33, 34, 34, 17, 50, 33, 8, 61][i % 9]!);
+    expect(steady.sim.alive).toBe(true);
+    expect(steady.sim.bounces).toBeGreaterThan(0);
+    expect(jittery.t).toBe(steady.t);
+    expect(jittery.sim).toEqual(steady.sim);
+  });
+
   test("moutarde → to = exactement les karts devant ; chou → le kart juste devant, tout droit si premier", () => {
     const k = started(["a", "b", "c", "d"]);
     toBox(k, "a", 5);                                    // 2e rangée (mi-tour)
