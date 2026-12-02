@@ -23,16 +23,15 @@ export function startLap(): LapState { return { lap: 1, next: 1, s: -6 }; }
 
 /** Ne compte un point de passage que franchi vers l'avant, dans l'ordre. */
 export function advanceLap(st: LapState, s: number, g: TrackGeom, laps = Infinity): LapState {
+  if (st.lap > laps) return st;   // arrivé : l'état est figé
   const prev = st.s;
   let { lap, next } = st;
-  if (lap <= laps) {
-    const cp = g.cps[next]!;
-    const crossed = next === 0
-      ? prev > g.len - BEHIND && s < AHEAD
-      : prev >= cp - BEHIND && prev < cp && s >= cp && s < cp + AHEAD;
-    if (crossed) {
-      if (next === 0) { lap++; next = 1; } else next = (next + 1) % g.cps.length;
-    }
+  const cp = g.cps[next]!;
+  const crossed = next === 0
+    ? prev > g.len - BEHIND && s < AHEAD
+    : prev >= cp - BEHIND && prev < cp && s >= cp && s < cp + AHEAD;
+  if (crossed) {
+    if (next === 0) { lap++; next = 1; } else next = (next + 1) % g.cps.length;
   }
   return { lap, next, s };
 }

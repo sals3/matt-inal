@@ -121,6 +121,14 @@ describe("tours et classement", () => {
     expect(st.lap).toBe(2);
     expect(progress(st, g)).toBeLessThan(before); expect(progress(st, g)).toBeLessThan(g.len);
   });
+  test("arrivé : la progression reste figée au-delà de la ligne d'arrivée", () => {
+    let st = startLap();
+    for (let s = g.len - 20; s <= g.len * 3 + 400; s += 5) {
+      st = advanceLap(st, ((s % g.len) + g.len) % g.len, g, 2);
+      if (isFinished(st, 2)) { expect(progress(st, g)).toBeGreaterThanOrEqual(2 * g.len); expect(raceFraction(st, g, 2)).toBe(1); }
+    }
+    expect(isFinished(st, 2)).toBe(true);
+  });
   test("classement : arrivés d'abord, puis progression", () => {
     expect(rankIds([{ id: "a", prog: 900 }, { id: "b", prog: 2000, finishedAt: 50 }, { id: "c", prog: 2000, finishedAt: 40 }, { id: "d", prog: 1200 }])).toEqual(["c", "b", "d", "a"]);
   });
