@@ -185,3 +185,18 @@ describe("dates", () => {
     expect(days).toEqual(["2026-10-30", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"]);
   });
 });
+
+const kq = (o: Partial<Question> = {}): Question => ({ id: "k", type: "kart", prompt: "", emoji: "", imageId: null, timeLimit: 180, speedBonus: false, doublePoints: false, data: { track: "cafeteria", laps: 3 }, ...o });
+test("kart : podium entre humains, part de 700 pour les autres", () => {
+  const r = scoreQuestion(kq(), [
+    { playerId: "b", value: { finish: true, time: 130_000, prog: 1 }, at: 160_000 },
+    { playerId: "a", value: { finish: true, time: 120_000, prog: 1 }, at: 150_000 },
+    { playerId: "c", value: { finish: false, prog: 0.5 }, at: 170_000 },
+  ]);
+  expect(r.points).toEqual({ a: 1200, b: 1100, c: 350 });
+  expect(r.detail.a).toBe("🏁 1er en 2:00"); expect(r.detail.c).toBe("🏎️ 50 % de la course");
+});
+test("kart : bonus vitesse depuis le feu vert, points doubles", () => {
+  const r = scoreQuestion(kq({ speedBonus: true, doublePoints: true }), [{ playerId: "a", value: { finish: true, time: 78_000, prog: 1 }, at: 102_000 }]);
+  expect(r.points.a).toBe((1000 + 100 + 200) * 2); // 78 s sur une fenêtre de 156 s → 100
+});
