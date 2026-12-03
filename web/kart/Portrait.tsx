@@ -1,5 +1,5 @@
 // Portrait d'un pilote du Grand Prix : l'illustration /kart-art/<pilote>.png si elle existe (facultative),
-// sinon le portrait dessiné par code (sprites.ts) dans un canvas.
+// sinon le portrait dessiné par code (sprites.ts) dans un canvas. Et le logo /kart-art/logo.png, s'il est là.
 import { useEffect, useRef, useState, type JSX } from "react";
 import type { PilotId } from "../../src/shared";
 import { drawPortrait, PILOTS } from "./sprites";
@@ -25,5 +25,23 @@ export function PortraitImg({ pilot, size }: { pilot: PilotId; size: number }): 
   return (
     <img src={`/kart-art/${pilot}.png`} width={size} height={size} alt={label} draggable={false}
       onError={() => { missing.add(pilot); setMissed((n) => n + 1); }} />
+  );
+}
+
+/** Le logo : inconnu (on essaie), là (affiché tout de suite) ou absent (on ne le redemande plus). */
+let logo: "unknown" | "ok" | "missing" = "unknown";
+
+/**
+ * Le logo du Grand Prix (/kart-art/logo.png), au-dessus du titre du garage. Caché tant qu'il n'est pas chargé (pas
+ * d'icône d'image brisée, pas de saut de mise en page) ; absent : rien, le titre texte reste seul.
+ */
+export function KartLogo(): JSX.Element | null {
+  const [, setState] = useState(logo);
+  if (logo === "missing") return null;
+  const settle = (to: "ok" | "missing") => { logo = to; setState(to); };
+  return (
+    <img className="klogo" src="/kart-art/logo.png" alt="Le Grand Prix Merguez-di" draggable={false}
+      style={logo === "ok" ? undefined : { display: "none" }}
+      onLoad={() => settle("ok")} onError={() => settle("missing")} />
   );
 }

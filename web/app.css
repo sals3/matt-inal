@@ -633,6 +633,9 @@ button.rcode { cursor: copy; }
 .player.kart { grid-template-columns: minmax(0, 1fr); }
 .garage { display: grid; gap: 16px; }
 .garage-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; }
+.garage-head > div:first-child { flex: 1 1 240px; min-width: 0; }
+.klogo { display: block; width: 340px; max-width: 100%; height: auto; margin: 0 0 6px; }   /* logo facultatif, 3 : 1 */
+.kgrid-wrap .klogo { width: 420px; }
 .garage-clock { font-size: 20px; font-weight: 600; padding: 6px 14px; border-radius: 999px; background: var(--surface-2); white-space: nowrap; }
 .garage-clock.low { background: var(--sun); color: var(--on-sun); animation: wobble .4s ease-in-out infinite alternate; }
 .garage-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; align-items: start; }

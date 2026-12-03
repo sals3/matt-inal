@@ -10,7 +10,7 @@ import { signed, useNow, type KartFn } from "../lib";
 import { Avatar } from "../ui";
 import { chrono } from "./client";
 import { KartMap } from "./KartMap";
-import { PortraitImg } from "./Portrait";
+import { KartLogo, PortraitImg } from "./Portrait";
 import { lights } from "./sim";
 import { PILOTS } from "./sprites";
 
@@ -43,6 +43,7 @@ function KartGrid({ s, kp, left }: { s: PublicState; kp: KartPublic; left: numbe
     <div className="kgrid-wrap">
       <div className="garage-head">
         <div>
+          <KartLogo />
           <p className="eyebrow">🏁 Le garage · {track.name} · {kp.laps} tour{kp.laps > 1 ? "s" : ""}</p>
           <p className="muted small">{track.blurb}</p>
         </div>

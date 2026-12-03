@@ -6,7 +6,7 @@ import { KARTS } from "../../src/kart/physics";
 import { COUNTDOWN_MS } from "../../src/kart/rules";
 import { TRACKS } from "../../src/kart/track";
 import { Avatar } from "../ui";
-import { PortraitImg } from "./Portrait";
+import { KartLogo, PortraitImg } from "./Portrait";
 import { drawRacer, PILOTS } from "./sprites";
 
 const PILOT_IDS = Object.keys(PILOTS) as PilotId[];
@@ -50,6 +50,7 @@ export function Garage({ s, me, now, pick, onPick }: { s: PublicState; me: Playe
     <div className="garage">
       <div className="garage-head">
         <div>
+          <KartLogo />
           <p className="eyebrow">🏁 Le garage · {track.name} · {kp.laps} tour{kp.laps > 1 ? "s" : ""}</p>
           <p className="muted small">{track.blurb}</p>
         </div>

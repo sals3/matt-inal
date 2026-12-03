@@ -16,15 +16,19 @@ refuse tout autre nom) :
 | `brocoli.png` | Brocoli Bio |
 | `logo.png` | Le logo « Le Grand Prix Merguez-di » |
 
-Ils sont servis sur `/kart-art/<fichier>`. Pas besoin de redémarrer : un portrait absent retombe sur le dessin par code.
+Ils sont servis sur `/kart-art/<fichier>`. Pas besoin de redémarrer : un portrait absent retombe sur le dessin par code,
+et sans logo, le titre texte du garage reste seul. Les navigateurs gardent une image jusqu'à une heure : après avoir
+remplacé ou retiré un PNG, recharge la page sans le cache (Ctrl+Maj+R) pour voir le changement tout de suite.
 
 ## Formats
 
 - **Portraits : 512 × 512, PNG à fond transparent.** Ils s'affichent en carré, de 26 à 84 px (garage, écran de
   l'animateur, révélation), donc jusqu'à environ 250 px réels sur un écran haute densité : 512 laisse de la marge.
   Garde le personnage centré, en buste, avec un peu d'air autour : à 26 px, seule la silhouette et le visage comptent.
-- **Logo : 1536 × 512 (3 : 1), PNG à fond transparent.** Attention : le serveur l'accepte, mais aucun écran ne l'affiche
-  encore. Tu peux le préparer d'avance.
+- **Logo : 1536 × 512 (3 : 1), PNG à fond transparent.** Il s'affiche au-dessus du titre du garage, sur l'écran du
+  joueur (340 px de large) et sur la grille du garage de l'animateur (420 px de large) ; au cellulaire, il rétrécit à
+  la largeur de l'écran. Garde le titre lisible à 340 px de large, avec peu de marge vide autour (elle compte dans la
+  hauteur).
 - Un même style pour les neuf : génère-les dans une même conversation, ou recolle le bloc « Style » à chaque fois.
 
 ## Style commun (inclus dans chaque invite)
