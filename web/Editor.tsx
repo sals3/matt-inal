@@ -24,7 +24,7 @@ function blankQuestion(type: QType, day: string): Question {
   if (type === "music") return { ...base, emoji: "🎹", prompt: "Devine la toune que je joue", timeLimit: 60, data: { title: "", artist: "", alts: [], year: null, hints: ["", "", ""], mode: "live", style: "Piano instru", audioId: null } };
   if (type === "closest") return { ...base, data: { answer: 5, min: 0, max: 10 } };
   if (type === "race") return { ...base, emoji: "🏁", prompt: "La grande course : évite les requins et les filets!", timeLimit: 75, data: { seed: Math.floor(Math.random() * 2 ** 31), level: "agite" } };
-  if (type === "kart") return { ...base, emoji: "🌭", prompt: "Le Grand Prix Merguez-di : pédale au fond!", timeLimit: 180, data: { track: "cafeteria", laps: 3, bots: true } };
+  if (type === "kart") return { ...base, emoji: "🥔", prompt: "Le Grand Prix Kart-offel : pédale au fond!", timeLimit: 180, data: { track: "cafeteria", laps: 3, bots: true } };
   if (type === "hunt") {
     const sc = SCENES.recif!;
     return { ...base, emoji: "🔎", prompt: "Trouve les objets cachés dans le décor!", timeLimit: 60, data: { scene: "recif", ratio: sc.ratio, spots: sc.spots.map((s) => ({ ...s })) } };

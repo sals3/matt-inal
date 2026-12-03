@@ -1,4 +1,4 @@
-# 🌭 Le Grand Prix Merguez-di : design
+# 🥔 Le Grand Prix Kart-offel : design
 
 *2026-12-02 · la course du mercredi du Matt'inal*
 
@@ -16,7 +16,7 @@ L'équipe veut un **vrai jeu de karts** pour le mercredi, pas un mini-jeu de cou
 - **Vraies compétences de karts** : objets ramassés dans des boîtes et lancés sur les autres, dérapage avec mini-turbo, départ canon. *(Demandé ; détail proposé ci-dessous.)*
 - **Multijoueur en temps réel** : on voit les karts des collègues sur la piste et les objets les touchent pour vrai.
 - Des **pilotes de l'ordinateur** remplissent la grille jusqu'à 8 karts.
-- Nom avec jeu de mots : **Le Grand Prix Merguez-di**. *(Proposé, l'utilisateur peut le changer.)*
+- Nom avec jeu de mots : **Le Grand Prix Kart-offel**. *(Proposé, l'utilisateur peut le changer.)*
 
 ## Non-objectifs
 

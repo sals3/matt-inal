@@ -40,7 +40,7 @@ export function KartLogo(): JSX.Element | null {
   if (logo === "missing") return null;
   const settle = (to: "ok" | "missing") => { logo = to; setState(to); };
   return (
-    <img className="klogo" src="/kart-art/logo.png" alt="Le Grand Prix Merguez-di" draggable={false}
+    <img className="klogo" src="/kart-art/logo.png" alt="Le Grand Prix Kart-offel" draggable={false}
       style={logo === "ok" ? undefined : { display: "none" }}
       onLoad={() => settle("ok")} onError={() => settle("missing")} />
   );

@@ -1,4 +1,4 @@
-// 🏎️ Le Grand Prix Merguez-di sur l'écran du joueur : le garage, puis la course en plein cadre (feux, pilotage,
+// 🏎️ Le Grand Prix Kart-offel sur l'écran du joueur : le garage, puis la course en plein cadre (feux, pilotage,
 // objets, HUD, boutons tactiles) et la vue spectateur. La course elle-même tourne dans client.ts (sans React) ;
 // ici, on choisit la phase, on lui passe l'état et les messages, et on affiche ce qu'elle publie.
 import { useEffect, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from "react";

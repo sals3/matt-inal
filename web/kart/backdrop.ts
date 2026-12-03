@@ -245,7 +245,7 @@ function cafeteriaBay(c: CanvasRenderingContext2D, kind: string, w: number, seed
     c.textBaseline = "alphabetic"; c.textAlign = "center"; c.fillStyle = "#ffd86b";
     c.font = `30px ${DISPLAY}, ${BODY}`; c.fillText("MENU DU JOUR", x + bw / 2, y + 40);
     c.fillStyle = "rgba(255,216,107,0.7)"; c.fillRect(x + bw / 2 - 120, y + 50, 240, 2);
-    const items: [string, string][] = [["Pâté chinois", "4,50 $"], ["Merguez-di frites", "5,25 $"], ["Soupe aux pois", "2,00 $"], ["Pouding chômeur", "2,75 $"]];
+    const items: [string, string][] = [["Pâté chinois", "4,50 $"], ["Patates Kart-offel", "5,25 $"], ["Soupe aux pois", "2,00 $"], ["Pouding chômeur", "2,75 $"]];
     c.font = `600 17px ${BODY}`;
     items.forEach(([dish, price], i) => {
       const yy = y + 78 + i * 21;
@@ -304,7 +304,7 @@ function cafeteriaBay(c: CanvasRenderingContext2D, kind: string, w: number, seed
       c.fillRect(x + (side ? bw - 32 : 0) + i * 8, y + j * 8, 8, 8);
     }
     c.fillStyle = "#fff6e0"; c.textAlign = "center"; c.font = `30px ${DISPLAY}, ${BODY}`;
-    c.fillText("Grand Prix Merguez-di", x + bw / 2, y + 43);
+    c.fillText("Grand Prix Kart-offel", x + bw / 2, y + 43);
   } else if (kind === "board") {
     const bw = 300, x = (w - bw) / 2, y = 76, h = 124;
     c.fillStyle = "#8b5a33"; c.fillRect(x - 8, y - 8, bw + 16, h + 16);

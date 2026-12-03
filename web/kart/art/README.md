@@ -1,4 +1,4 @@
-# Illustrations du Grand Prix Merguez-di (facultatives)
+# Illustrations du Grand Prix Kart-offel (facultatives)
 
 Le jeu dessine tout par code : sans ces images, il marche exactement pareil. Si tu veux de vrais portraits, génère-les
 avec OpenAI (invites ci-dessous, en anglais), puis dépose les PNG **dans ce dossier**, avec ces noms exacts (le serveur
@@ -14,7 +14,7 @@ refuse tout autre nom) :
 | `croissant.png` | Croustillant |
 | `beigne.png` | Beignette |
 | `brocoli.png` | Brocoli Bio |
-| `logo.png` | Le logo « Le Grand Prix Merguez-di » |
+| `logo.png` | Le logo « Le Grand Prix Kart-offel » |
 
 Ils sont servis sur `/kart-art/<fichier>`. Pas besoin de redémarrer : un portrait absent retombe sur le dessin par code,
 et sans logo, le titre texte du garage reste seul. Les navigateurs gardent une image jusqu'à une heure : après avoir
@@ -134,8 +134,8 @@ remplacé ou retiré un PNG, recharge la page sans le cache (Ctrl+Maj+R) pour vo
 ### Le logo — `logo.png`
 
 > Bold 2D cartoon logo, thick dark-purple outlines (#1d1530), flat bright colours, transparent background, wide
-> 3:1 banner composition. The title text reads exactly "Le Grand Prix Merguez-di" in chunky, slightly slanted,
+> 3:1 banner composition. The title text reads exactly "Le Grand Prix Kart-offel" in chunky, slightly slanted,
 > playful racing letters (warm orange and mustard yellow with a dark outline), with a small chequered flag and a
-> grilled merguez sausage with motion lines zooming past the letters. Fun office-cafeteria kart racing mood,
+> smiling golden potato in a tiny kart with motion lines zooming past the letters. Fun office-cafeteria kart racing mood,
 > Québec flavour. Original design: it must not resemble any existing video game, racing game or brand logo, and it
 > must not include any other text.

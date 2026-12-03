@@ -12,7 +12,7 @@ export const TYPES: { id: QType; label: string; hint: string }[] = [
   { id: "music", label: "Mercredi musical", hint: "Matt joue, l'équipe devine le titre et l'artiste." },
   { id: "hunt", label: "Chasse aux trésors", hint: "Des objets cachés dans un décor : le premier qui trouve tout gagne." },
   { id: "race", label: "La grande course", hint: "Chacun nage son poisson : évite les requins, les filets et les méduses jusqu'à l'arrivée." },
-  { id: "kart", label: "Grand Prix Merguez-di", hint: "La course de karts du mercredi : choisis ton pilote-aliment et ton kart, puis pilote au clavier." },
+  { id: "kart", label: "Grand Prix Kart-offel", hint: "La course de karts du mercredi : choisis ton pilote-aliment et ton kart, puis pilote au clavier." },
 ];
 export const TYPE_LABEL = Object.fromEntries(TYPES.map((t) => [t.id, t.label])) as Record<QType, string>;
 
@@ -75,7 +75,7 @@ export interface QData {
   /** 🏁 La grande course : graine du parcours et état de la mer. */
   seed?: number;
   level?: "calme" | "agite" | "tempete";
-  /** 🏎️ Grand Prix Merguez-di : piste, nombre de tours, grille complétée par des bots. */
+  /** 🏎️ Grand Prix Kart-offel : piste, nombre de tours, grille complétée par des bots. */
   track?: TrackId;
   laps?: number;
   bots?: boolean;
@@ -297,7 +297,7 @@ export interface Sticker {
   playerId: string | null;
 }
 
-/* ---------- Grand Prix Merguez-di ---------- */
+/* ---------- Grand Prix Kart-offel ---------- */
 
 export type PilotId = "poutine" | "hotdog" | "pizza" | "taco" | "sushi" | "croissant" | "beigne" | "brocoli";
 export type KartId = "chariot" | "lunch" | "toaster";

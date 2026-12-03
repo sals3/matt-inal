@@ -1,4 +1,4 @@
-# Le Grand Prix Merguez-di : plan de construction
+# Le Grand Prix Kart-offel : plan de construction
 
 > **Pour les agents :** SOUS-SKILL REQUIS : superpowers:subagent-driven-development (recommandé) ou superpowers:executing-plans pour exécuter ce plan tâche par tâche. Les étapes utilisent des cases à cocher (`- [ ]`).
 
@@ -8,14 +8,14 @@
 
 **Pile :** Bun (serveur, WebSocket, bundling, `bun test`), React 19, canvas 2D, TypeScript. Aucune nouvelle dépendance.
 
-**Spec :** `docs/superpowers/specs/2026-12-02-grand-prix-merguez-di-design.md`
+**Spec :** `docs/superpowers/specs/2026-12-02-grand-prix-kart-offel-design.md`
 
 ## Contraintes globales
 
 - Aucune nouvelle dépendance npm. Canvas 2D seulement.
 - Tout le texte d'interface en français du Québec, au tutoiement, ton du reste de l'app. Commentaires de code en français, comme le reste du dépôt.
 - Pilotes, objets, pistes et noms **originaux** : aucun nom, personnage ou visuel d'un jeu existant.
-- Type de question : `"kart"`. Libellé : « Grand Prix Merguez-di ».
+- Type de question : `"kart"`. Libellé : « Grand Prix Kart-offel ».
 - Identifiants fixes : pilotes `poutine | hotdog | pizza | taco | sushi | croissant | beigne | brocoli` ; karts `chariot | lunch | toaster` ; pistes `cafeteria | cabane` ; objets `chili | chili3 | meatball | sprout | syrup | mustard | lettuce | sugar | pie`.
 - Garage 20 000 ms (`GARAGE_MS`), feux 4 000 ms (`COUNTDOWN_MS`). Tours : 3 par défaut, 2 à 4 dans l'éditeur, 1 à 4 acceptés par le serveur (pour les tests). Grille de 8 complétée par des bots ; au-delà de 8 humains, la grille grandit jusqu'à 12 (`GRID_MAX`).
 - Chrono par défaut 180 s ; `cleanQuestion` accepte jusqu'à 240 s pour `kart` (120 s pour les autres types). Choix d'éditeur : 120, 150, 180, 210, 240 s.
@@ -63,7 +63,7 @@ Unités : mètres, secondes pour la physique, millisecondes (horloge serveur) po
 **Fichiers :** Modifier `src/shared.ts`, `src/server.ts` (`cleanQuestion`), `web/Editor.tsx` (`blankQuestion`, `TIMES`), `web/fun.tsx:151`, `web/Player.tsx`, `web/Host.tsx`, `web/ui.tsx` (listes `["music", "hunt", "race"]` et `["hunt", "race"]`). Test : `src/rules.test.ts` (existant).
 
 **Interfaces :**
-- Produit : `QType` inclut `"kart"` ; `QData` gagne `track?: "cafeteria" | "cabane"`, `laps?: number`, `bots?: boolean` ; `TYPES` gagne `{ id: "kart", label: "Grand Prix Merguez-di", hint: "La course de karts du mercredi : choisis ton pilote-aliment et ton kart, puis pilote au clavier." }`.
+- Produit : `QType` inclut `"kart"` ; `QData` gagne `track?: "cafeteria" | "cabane"`, `laps?: number`, `bots?: boolean` ; `TYPES` gagne `{ id: "kart", label: "Grand Prix Kart-offel", hint: "La course de karts du mercredi : choisis ton pilote-aliment et ton kart, puis pilote au clavier." }`.
 - Produit : `PublicState.kart: KartPublic | null` et les messages (types définis ici, remplis plus tard) :
 
 ```ts
@@ -115,7 +115,7 @@ test("kart : piste, tours et chrono nettoyés", () => {
 ```
 
 - [ ] **Étape 2 :** `bun test src/rules.test.ts` → ÉCHEC (module ou type `kart` absent).
-- [ ] **Étape 3 :** implémenter `src/questions.ts` (comportement existant inchangé pour les autres types), y brancher `src/server.ts`, ajouter les types ci-dessus à `src/shared.ts`, `kart: null` dans `Game.state()`, `blankQuestion("kart")` = `{ emoji: "🌭", prompt: "Le Grand Prix Merguez-di : pédale au fond!", timeLimit: 180, data: { track: "cafeteria", laps: 3, bots: true } }`, et `"kart"` dans les listes d'exclusion d'image, de mort subite et d'enjeu (Editor, Player, Host, ui, fun). L'éditeur montre `[120, 150, 180, 210, 240]` comme choix de chrono pour `kart`. `Game.help` refuse : « Pas de coup de main au Grand Prix : chacun son volant! ». `Game.answer` refuse : « Pilote jusqu'à l'arrivée! ».
+- [ ] **Étape 3 :** implémenter `src/questions.ts` (comportement existant inchangé pour les autres types), y brancher `src/server.ts`, ajouter les types ci-dessus à `src/shared.ts`, `kart: null` dans `Game.state()`, `blankQuestion("kart")` = `{ emoji: "🌭", prompt: "Le Grand Prix Kart-offel : pédale au fond!", timeLimit: 180, data: { track: "cafeteria", laps: 3, bots: true } }`, et `"kart"` dans les listes d'exclusion d'image, de mort subite et d'enjeu (Editor, Player, Host, ui, fun). L'éditeur montre `[120, 150, 180, 210, 240]` comme choix de chrono pour `kart`. `Game.help` refuse : « Pas de coup de main au Grand Prix : chacun son volant! ». `Game.answer` refuse : « Pilote jusqu'à l'arrivée! ».
 - [ ] **Étape 4 :** `bun test && bun run typecheck` → tout passe.
 - [ ] **Étape 5 :** créer la branche `grand-prix-merguez-di`, commit « Grand Prix : le type de question kart ».
 
@@ -581,7 +581,7 @@ Comportement :
 
 - [ ] **Étape 1 :** dans `smoke.ts`, après la course de poissons : quiz avec une question `{ type: "kart", timeLimit: 120, data: { track: "cafeteria", laps: 1, bots: true } }` ; les 3 joueurs envoient `kpick` prêt → `go` avancé ; avant `go`, une `kpos` lointaine est ignorée ; après `go`, Julie roule le long de `pointAt(trackGeom("cafeteria"), s)` à 40 m/s (une `kpos` par 50 ms) jusqu'à l'arrivée ; une `kpos` téléportée est rejetée ; on reçoit des messages `karts` avec des bots ; Julie a `finished[0].place === 1` ; à la révélation, `points[julie] ≥ 1200` et `kart.final` contient des bots.
 - [ ] **Étape 2 :** `bun run dev` dans un terminal, puis `ADMIN_PIN=… bun scripts/smoke.ts` → tous les ✓.
-- [ ] **Étape 3 :** README : nouvelle puce « 🌭 Le Grand Prix Merguez-di » (karts, pilotes, objets, pistes, pointage, `web/kart/art/` pour les illustrations facultatives). Commit « Grand Prix : test de bout en bout et README ».
+- [ ] **Étape 3 :** README : nouvelle puce « 🥔 Le Grand Prix Kart-offel » (karts, pilotes, objets, pistes, pointage, `web/kart/art/` pour les illustrations facultatives). Commit « Grand Prix : test de bout en bout et README ».
 
 ### Task 15: essai complet et finition
 

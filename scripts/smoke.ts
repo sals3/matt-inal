@@ -353,7 +353,7 @@ await host.until((x) => x.phase === "podium");
 host.send({ t: "host", action: "close" });
 await host.until((x) => x.phase === "idle");
 
-// 🌭 Le Grand Prix Merguez-di : Julie roule pour vrai le long de la piste, Kevin et Émilie restent au garage.
+// 🥔 Le Grand Prix Kart-offel : Julie roule pour vrai le long de la piste, Kevin et Émilie restent au garage.
 const quiz6 = await call<{ id: string }>(`/api/quizzes/${addDays(dayStr(), 5)}`, {
   method: "PUT", headers: A, json: { theme: "Grand Prix", status: "ready", questions: [{ type: "kart", prompt: "Le Grand Prix!", timeLimit: 120, data: { track: "cafeteria", laps: 1, bots: true } }] },
 });

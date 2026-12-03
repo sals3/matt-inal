@@ -629,7 +629,7 @@ button.rcode { cursor: copy; }
 .course-map span { position: absolute; transform: translate(-50%, 0); font-size: 15px; line-height: 1; }
 .course-map .flag { right: 4px; left: auto; top: 50%; transform: translateY(-50%); }
 
-/* ---------- 🏎️ Grand Prix Merguez-di : écran du joueur ---------- */
+/* ---------- 🏎️ Grand Prix Kart-offel : écran du joueur ---------- */
 .player.kart { grid-template-columns: minmax(0, 1fr); }
 .garage { display: grid; gap: 16px; }
 .garage-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; }
