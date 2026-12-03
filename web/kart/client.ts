@@ -4,7 +4,7 @@
 // les messages de course, et affiche le HUD qu'il publie. Toutes les heures sont en heure serveur (ms).
 import type { ClientMsg, ItemKind, KartId, KartPublic, PilotId, Player, PublicState, Question, TrackId } from "../../src/shared";
 import { advanceShot, applyHit, applyOwnItem, ITEMS, liveShot, SHOT, type LiveShot } from "../../src/kart/items";
-import { boost, FX, kartFx, newKart, padBoost, startBoost, stepKart, type Input, type KartPhys } from "../../src/kart/physics";
+import { boost, bump, FX, kartFx, newKart, padBoost, startBoost, stepKart, type Input, type KartPhys } from "../../src/kart/physics";
 import { advanceLap, kartLaps, startLap, type LapState } from "../../src/kart/rules";
 import { gridSlot, pointAt, project, trackGeom, TRACKS, type TrackGeom } from "../../src/kart/track";
 import { sfx, type KartMsg } from "../lib";
@@ -386,6 +386,9 @@ export class RaceClient {
     padBoost(k, this.g, now);
     const n = Math.max(1, Math.ceil(dt / STEP));
     for (let i = 0; i < n; i++) stepKart(k, inp, dt / n, now, this.g, this.kartId);
+    // R30 : poussé hors des karts tels qu'on les voit à l'écran (interpolés), bots compris ; les arrivés ne comptent plus.
+    const me = this.o.me.id, shown = interpolate(this.snaps, now - INTERP_MS);
+    bump(k, [...shown.values()].filter((o) => o.id !== me && !(o.fx & FX.DONE)), this.g);
     if (k.boostUntil > this.lastBoost + 100 && now - this.boostSfxAt > 400) { sfx("boost"); this.boostSfxAt = now; }
     this.lastBoost = k.boostUntil;
     const target = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);

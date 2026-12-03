@@ -163,6 +163,45 @@ export function stepKart(k: KartPhys, inp: Input, dtIn: number, now: number, g: 
   }
 }
 
+/**
+ * Le « bump » entre karts (R30) : deux centres à moins de `r` m se repoussent ; `loss` = part de la vitesse perdue
+ * en rentrant de plein fouet dans un kart collé (proportionnelle au chevauchement) ; au plus `max` m de poussée par appel.
+ */
+export const BUMP = { r: 1.6, loss: 0.3, max: 0.5 } as const;
+
+/**
+ * Pousse `k` hors des karts `others` dont le centre est à moins de BUMP.r, le long de la droite qui sépare les centres,
+ * de la MOITIÉ du chevauchement : chacun ne pousse que lui-même (le navigateur son kart, le serveur ses bots), l'autre
+ * fait l'autre moitié de son côté, si bien que deux karts finissent à BUMP.r l'un de l'autre, sans rebond. Au plus
+ * BUMP.max m par appel (la position envoyée reste sous le plafond du serveur). Celui qui rentre dans l'autre perd un
+ * peu de vitesse ; celui qu'on pousse par derrière, rien. Jamais au-delà du mur (wallDist). Vrai s'il a été poussé.
+ */
+export function bump(k: KartPhys, others: Iterable<{ x: number; y: number }>, g: TrackGeom): boolean {
+  const hx = Math.cos(k.a), hy = Math.sin(k.a);
+  let px = 0, py = 0, slow = 0;
+  for (const o of others) {
+    const dx = k.x - o.x, dy = k.y - o.y, d = Math.hypot(dx, dy);
+    if (d >= BUMP.r || d < 1e-6) continue;          // centres confondus : pas de direction, on attend le pas suivant
+    const nx = dx / d, ny = dy / d, over = BUMP.r - d;
+    px += (nx * over) / 2; py += (ny * over) / 2;
+    const into = -(nx * hx + ny * hy);              // 1 : l'autre est droit devant moi
+    if (k.v > 0 && into > 0) slow = Math.max(slow, (BUMP.loss * into * over) / BUMP.r);
+  }
+  if (!px && !py) return false;
+  const m = Math.hypot(px, py);
+  if (m > BUMP.max) { px *= BUMP.max / m; py *= BUMP.max / m; }
+  k.x += px; k.y += py;
+  k.v *= 1 - slow;
+  locate(k, g);
+  const lim = wallDist(g) - WALL_LIMIT_PAD;
+  if (Math.abs(k.off) > lim) {                      // poussé contre le mur : on reste juste en deçà (comme stepKart)
+    const c = pointAt(g, k.s, 0), dx = k.x - c.x, dy = k.y - c.y, d = Math.hypot(dx, dy) || 1;
+    k.x = c.x + (dx / d) * lim; k.y = c.y + (dy / d) * lim;
+    locate(k, g);
+  }
+  return true;
+}
+
 // Relâcher (ou perdre le dérapage) : mini-turbo selon la charge.
 function endDrift(k: KartPhys, now: number): void {
   if (k.driftDir !== 0) {

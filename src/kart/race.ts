@@ -4,7 +4,7 @@
 import type { ItemKind, KartEntry, KartId, KartPublic, KartSnap, PilotId, Player, Question, ServerMsg, Shot, TrackId } from "../shared";
 import { BOT_NAMES, BOT_STEP_MS, botWantsToUse, newBot, scheduleUse, stepBot, type Bot } from "./bots";
 import { advanceShot, applyHit, applyOwnItem, ITEMS, liveShot, rollItem, SHOT, sparesOwner, type LiveShot } from "./items";
-import { FX, KARTS, kartFx, VMAX_ABS } from "./physics";
+import { bump, FX, KARTS, kartFx, VMAX_ABS } from "./physics";
 import {
   advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, GRID, GRID_MAX, isFinished, kartLaps, progress, raceFraction, rankIds, startLap,
   type KartRun, type LapState,
@@ -35,6 +35,7 @@ const BOX_REACH = 8;           // m : une boîte se ramasse à au plus 8 m de la
 const BOX_AGAIN_MS = 3000;     // la même boîte, pour le même pilote : pas avant 3 s
 const SYRUP_BACK = 3;          // m : le sirop est déposé derrière le kart
 const HIT_SLACK_MS = 2000;     // marge réseau pour se dire touché par une moutarde, une tourtière ou un sucre
+const BUMP_FRESH_MS = 300;     // la dernière position d'un humain pousse les bots tant qu'elle a moins de 300 ms (pas de mur invisible)
 const SUGAR_BOT_REACH = 2.8;   // m : un kart au sucre bouscule un bot (2 m dans les navigateurs ; ici plus : la position des humains a du retard)
 
 type PosMsg = { x: number; y: number; a: number; v: number; fx: number };
@@ -537,16 +538,28 @@ export class KartRace {
     const lead = humans.length ? Math.max(...humans.map((r) => progress(r.lap, this.g))) : NaN;
     while (now - this.botAt >= BOT_STEP_MS) {
       this.botAt += BOT_STEP_MS;
+      for (const [id, bot] of this.bots) stepBot(bot, this.g, BOT_STEP_MS / 1000, this.botAt, lead, progress(this.racers.get(id)!.lap, this.g), this.o.rand);
+      this.bumpBots();
       for (const [id, bot] of this.bots) {
-        const r = this.racers.get(id)!;
-        stepBot(bot, this.g, BOT_STEP_MS / 1000, this.botAt, lead, progress(r.lap, this.g), this.o.rand);
-        const k = bot.k;
+        const r = this.racers.get(id)!, k = bot.k;
         Object.assign(r, { x: k.x, y: k.y, a: k.a, v: k.v, hint: k.hint, fx: kartFx(k, this.botAt), at: this.botAt });
         if (this.ended) continue;   // course finie : ils roulent encore à l'écran, mais plus rien ne compte
         r.lap = advanceLap(r.lap, k.s, this.g, this.laps);
         if (r.finishedAt === undefined && isFinished(r.lap, this.laps)) this.finish(r, this.botAt);
       }
     }
+  }
+
+  /**
+   * R30 : les bots se repoussent entre eux et s'écartent des humains (leur dernière position acceptée, si elle est
+   * fraîche ; c'est le navigateur de l'humain qui le pousse, lui). Toutes les poussées partent des positions d'avant
+   * (même résultat quel que soit l'ordre des bots). Les arrivés ne poussent plus et ne sont plus poussés.
+   */
+  private bumpBots(): void {
+    const humans = [...this.racers.values()].filter((r) => !r.bot && r.finishedAt === undefined && this.botAt - r.at < BUMP_FRESH_MS);
+    const bots = [...this.bots.values()].filter((b) => this.racers.get(b.id)!.finishedAt === undefined);
+    const was = bots.map((b) => ({ x: b.k.x, y: b.k.y }));
+    bots.forEach((b, i) => bump(b.k, [...humans, ...was.filter((_, j) => j !== i)], this.g));
   }
 
   /** Boîtes et objets des bots : mêmes règles que les humains (`take`, `spend`), jamais de message privé. Les arrivés ne jouent plus. */

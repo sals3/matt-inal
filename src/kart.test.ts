@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom, wallDist } from "./kart/track";
-import { FX, KARTS, kartFx, newKart, PAD, padBoost, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
+import { BUMP, bump, FX, KARTS, kartFx, newKart, PAD, padBoost, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
 import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type KartRun, type LapState } from "./kart/rules";
 import { advanceShot, applyHit, applyOwnItem, liveShot, OWN_CLEAR, SHOT, SHOT_STEP_MS, initShot, itemTier, rollItem, stepShot, type LiveShot } from "./kart/items";
 import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
@@ -125,6 +125,64 @@ describe("physique d'un kart", () => {
       hit = k.v < 0;
     }
     expect(hit).toBe(true); expect(k.boostUntil).toBe(before); expect(k.driftDir).toBe(0);
+  });
+});
+
+describe("R30 : le « bump » entre karts (fonction pure, la même au serveur et dans le navigateur)", () => {
+  const g = trackGeom("cafeteria");
+  const kartAt = (s: number, off = 0, v = 0) => { const p = pointAt(g, s, off), k = newKart(p); k.v = v; k.hint = project(g, p.x, p.y).i; return k; };
+  const pos = (k: KartPhys) => ({ x: k.x, y: k.y });
+
+  test("séparation symétrique : chacun fait la moitié du chemin, et les deux finissent à BUMP.r l'un de l'autre", () => {
+    const a = kartAt(40, 0.5), b = kartAt(40, -0.5), a0 = pos(a), b0 = pos(b);
+    expect(bump(a, [b0], g)).toBe(true);
+    expect(bump(b, [a0], g)).toBe(true);
+    expect(a.x - a0.x).toBeCloseTo(-(b.x - b0.x), 9); expect(a.y - a0.y).toBeCloseTo(-(b.y - b0.y), 9);
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeCloseTo(BUMP.r, 6);
+    expect(a.off).toBeGreaterThan(0.5); expect(b.off).toBeLessThan(-0.5);   // chacun de son côté
+  });
+
+  test("aucun effet au-delà du rayon", () => {
+    const a = kartAt(40, 0, 20), before = { ...a };
+    expect(bump(a, [{ x: a.x + BUMP.r + 0.01, y: a.y }, { x: a.x, y: a.y - BUMP.r - 0.01 }], g)).toBe(false);
+    expect(a).toEqual(before);
+    expect(bump(a, [], g)).toBe(false);
+  });
+
+  test("celui qui rentre dans l'autre perd un peu de vitesse ; celui qu'on pousse par derrière, rien", () => {
+    const rear = kartAt(40, 0, 25), front = kartAt(41.2, 0, 25), r0 = pos(rear), f0 = pos(front);
+    bump(rear, [f0], g); bump(front, [r0], g);
+    expect(rear.v).toBeLessThan(25); expect(rear.v).toBeGreaterThan(25 * 0.9);
+    expect(front.v).toBe(25);
+    expect(rear.s).toBeLessThan(40); expect(front.s).toBeGreaterThan(41.2);
+  });
+
+  test("jamais au-delà du mur, d'un côté comme de l'autre", () => {
+    const lim = wallDist(g);
+    for (const side of [1, -1]) {
+      const k = kartAt(40, side * (lim - 0.3));
+      const o = pointAt(g, 40, side * (lim - 1));                // poussé vers le mur par un kart à l'intérieur
+      for (let i = 0; i < 20; i++) bump(k, [o], g);
+      expect(Math.abs(k.off)).toBeLessThan(lim);
+      expect(k.surf).not.toBe("wall");
+    }
+  });
+
+  test("en peloton : pas de va-et-vient, les karts s'écartent doucement et se stabilisent", () => {
+    const pack = [kartAt(60, 0), kartAt(60.5, 0.6), kartAt(59.6, -0.5), kartAt(60.3, -0.9), kartAt(59.8, 0.9)];
+    let lastMove = Infinity;
+    for (let it = 0; it < 120; it++) {
+      const before = pack.map(pos);
+      pack.forEach((k, i) => bump(k, before.filter((_, j) => j !== i), g));
+      const move = pack.reduce((m, k, i) => m + Math.hypot(k.x - before[i]!.x, k.y - before[i]!.y), 0);
+      for (const k of pack) expect(Math.hypot(k.x - before[pack.indexOf(k)]!.x, k.y - before[pack.indexOf(k)]!.y)).toBeLessThanOrEqual(BUMP.max + 1e-9);
+      if (it > 3) expect(move).toBeLessThanOrEqual(lastMove + 1e-6);   // ça se calme, ça ne repart pas
+      lastMove = move;
+    }
+    expect(lastMove).toBeLessThan(1e-3);
+    for (let i = 0; i < pack.length; i++) for (let j = i + 1; j < pack.length; j++) {
+      expect(Math.hypot(pack[i]!.x - pack[j]!.x, pack[i]!.y - pack[j]!.y)).toBeGreaterThan(BUMP.r - 0.01);
+    }
   });
 });
 
@@ -1092,6 +1150,48 @@ describe("la course côté serveur", () => {
     }
   });
 
+  test("R30 : les bots se poussent entre eux et s'écartent d'un humain ; rien sur la grille avant le feu vert ; les arrivés ne poussent plus", () => {
+    const k = setup(["a"]);
+    readyAll(k, ["a"]);
+    const { go } = k.race.publicState();
+    k.clock.t = go - 1500;                                // grille fixée, feux allumés
+    k.race.tick();
+    const order = k.race.publicState().order, grid = order.map((id) => k.race.selfState(id)!);
+    k.clock.t = go - 10;
+    k.race.tick();
+    expect(order.map((id) => k.race.selfState(id))).toEqual(grid);   // rien ne bouge avant le feu vert
+    k.clock.t = go;
+    k.race.tick();
+    const p = priv(k), kOf = (id: string) => (p.bots.get(id) as unknown as { k: KartPhys }).k;
+    // Deux bots l'un sur l'autre (0,6 m) : ils s'écartent, chacun de son côté.
+    const b1 = kOf(order[0]!), b2 = kOf(order[1]!);
+    Object.assign(b2, { x: b1.x + Math.cos(b1.a + Math.PI / 2) * 0.6, y: b1.y + Math.sin(b1.a + Math.PI / 2) * 0.6, a: b1.a, v: b1.v });
+    tickFor(k, 100);
+    expect(Math.hypot(b1.x - b2.x, b1.y - b2.y)).toBeGreaterThan(BUMP.r - 0.2);
+    // Un bot qui arrive sur la dernière position d'un humain s'en écarte (l'humain, c'est son navigateur qui le pousse).
+    const human = k.race.selfState("a")!, b3 = kOf(order[6]!);
+    k.clock.t += 50;
+    k.race.pos("a", { x: human.x, y: human.y, a: human.a, v: 0, fx: 0 });
+    Object.assign(b3, { x: human.x + 0.5, y: human.y, v: 0 });
+    tickFor(k, 50);
+    expect(Math.hypot(b3.x - human.x, b3.y - human.y)).toBeGreaterThan(1);
+    expect(k.race.selfState("a")!.x).toBe(human.x);       // le serveur ne déplace jamais un humain
+    // Une position qui n'arrive plus (onglet fermé, réseau coupé) ne pousse plus personne : pas de mur invisible.
+    tickFor(k, 400);
+    const b4 = kOf(order[5]!);
+    Object.assign(b4, { x: human.x - 0.5, y: human.y, v: 0 });
+    tickFor(k, 40);
+    expect(Math.hypot(b4.x - human.x, b4.y - human.y)).toBeLessThan(0.7);
+    // Arrivé : il ne pousse plus non plus.
+    k.clock.t += 50;
+    k.race.pos("a", { x: human.x, y: human.y, a: human.a, v: 0, fx: 0 });
+    k.race.tick();
+    (p.racers.get("a") as unknown as { finishedAt?: number }).finishedAt = k.clock.t;
+    Object.assign(b4, { x: human.x - 0.5, y: human.y, v: 0 });
+    tickFor(k, 40);
+    expect(Math.hypot(b4.x - human.x, b4.y - human.y)).toBeLessThan(0.7);
+  });
+
   test("le rush de sucre fait tourner les bots qu'il bouscule : une fois par bot et par rush, jamais le kart au sucre, pas sans rush annoncé", () => {
     const k = withBots(["a"]);
     const order = k.race.publicState().order, bot = order[6]!, other = order[5]!;
@@ -1475,6 +1575,24 @@ describe("le client de course : décor, tactile, moteur, envois", () => {
     c.message({ t: "kev", ev: { k: "finish", id: "me", place: 2 } });
     pub.publish(GO + 30_200);
     expect(huds.at(-1)!.endIn).toBeNull();          // arrivé : il ne court plus contre la montre
+  });
+
+  test("R30 : mon kart est poussé hors d'un kart affiché (interpolé) trop près, après le feu vert seulement", () => {
+    const c = new RaceClient({ q, me, offset: { current: 0 }, send: () => true });
+    c.setTouch(true);
+    c.update(state, false);
+    const g = trackGeom("cafeteria"), slot = gridSlot(g, 0), ahead = { x: slot.x + Math.cos(slot.a) * 1.7, y: slot.y + Math.sin(slot.a) * 1.7 };
+    c.message({ t: "karts", at: GO - 3000, k: [{ id: "x", x: ahead.x, y: ahead.y, a: slot.a, v: 0, lap: 1, place: 1, fx: 0 }] });
+    run(c, GO - 2500, GO - 20);
+    const k = kartOf(c).kart!;
+    expect(k.x).toBeCloseTo(slot.x, 6); expect(k.y).toBeCloseTo(slot.y, 6);   // sur la grille : rien
+    let closest = Infinity;
+    for (let t = GO; t <= GO + 600; t += 1000 / 60) {
+      run(c, t, t);
+      closest = Math.min(closest, Math.hypot(k.x - ahead.x, k.y - ahead.y));
+    }
+    expect(closest).toBeGreaterThan(BUMP.r - 0.25);           // sans bump, il roulait à travers (0 m)
+    expect(closest).toBeLessThan(BUMP.r);
   });
 
   test("au clavier, sans toucher l'accélérateur, le kart reste sur la grille", () => {
