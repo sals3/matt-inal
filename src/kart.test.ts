@@ -6,6 +6,7 @@ import { applyHit, applyOwnItem, OWN_SHOT_GRACE_MS, SHOT, initShot, itemTier, ro
 import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
+import { isKartArt } from "./kart/art";
 import type { ItemKind, KartEvent, KartId, Player, QData, Question, ServerMsg, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
@@ -1091,5 +1092,17 @@ describe("la caméra derrière le kart (fonctions pures)", () => {
     expect(viewOf(-Math.PI + 0.1, Math.PI - 0.1)).toBe(0);
     expect(viewOf(0.3, 0.3 + 4 * Math.PI)).toBe(0);
     expect(viewOf(0, Math.PI / 8 - 0.01)).toBe(0); expect(viewOf(0, Math.PI / 8 + 0.01)).toBe(1);
+  });
+});
+
+describe("les illustrations du Grand Prix (/kart-art/:file)", () => {
+  test("accepte les 8 pilotes et le logo, en .png", () => {
+    for (const f of ["poutine", "hotdog", "pizza", "taco", "sushi", "croissant", "beigne", "brocoli", "logo"]) expect(isKartArt(`${f}.png`)).toBe(true);
+  });
+  test("refuse les chemins qui sortent du dossier", () => {
+    for (const f of ["../poutine.png", "..%2Fpoutine.png", "../../src/server.ts", "art/poutine.png", "/poutine.png", "poutine.png/..", "..\\poutine.png"]) expect(isKartArt(f)).toBe(false);
+  });
+  test("refuse les autres extensions et les autres noms", () => {
+    for (const f of ["poutine.jpg", "poutine.png.exe", "poutine.PNG", "poutine", "logo.svg", "steak.png", "poutinex.png", "xpoutine.png", "", ".png"]) expect(isKartArt(f)).toBe(false);
   });
 });

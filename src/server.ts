@@ -2,6 +2,7 @@ import type { ServerWebSocket } from "bun";
 import index from "../web/index.html";
 import { openStore } from "./db";
 import { Game } from "./game";
+import { isKartArt } from "./kart/art";
 import { SCENES } from "./scenes";
 import { cleanQuestion } from "./questions";
 import { addDays, dayStr, MAX_BONUS, mondayOf, nameKey, type ClientMsg, type Player, type PowerKind, type Question, type QuizStatus, type ServerMsg } from "./shared";
@@ -225,6 +226,14 @@ server = Bun.serve<WsData, any>({
       const m = store.media(req.params.id);
       if (!m) return new Response("Introuvable", { status: 404 });
       return new Response(new Blob([m.bytes as Uint8Array<ArrayBuffer>]), { headers: { "content-type": m.mime, "cache-control": "public, max-age=31536000, immutable" } });
+    },
+
+    // Illustrations facultatives du Grand Prix (web/kart/art/) : le jeu dessine ses portraits par code sans elles.
+    "/kart-art/:file": async (req) => {
+      const file = req.params.file;
+      const f = isKartArt(file) ? Bun.file(`${import.meta.dir}/../web/kart/art/${file}`) : null;
+      if (!f || !(await f.exists())) return new Response("Introuvable", { status: 404 });
+      return new Response(f, { headers: { "content-type": "image/png", "cache-control": "public, max-age=3600" } });
     },
 
     "/api/leaderboard": (req) => {
