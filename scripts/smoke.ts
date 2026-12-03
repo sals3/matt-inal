@@ -4,6 +4,7 @@
 // Usage : ADMIN_PIN=… TEAM_CODE=MATIN bun scripts/smoke.ts   (base de données vierge recommandée)
 import type { Performance, Player, PowerInventory, PublicState, Question, Season, ServerMsg, Submission, WeekDistribution, WeekTrophies } from "../src/shared";
 import { addDays, dayStr } from "../src/shared";
+import { pointAt, project, trackGeom } from "../src/kart/track";
 
 const BASE = process.env.BASE ?? "http://localhost:3000";
 const PIN = process.env.ADMIN_PIN ?? "1234";
@@ -28,6 +29,7 @@ function client(query: string) {
   const errors: string[] = [];
   const helpMsgs: Extract<ServerMsg, { t: "help" }>[] = [];
   const taps: Extract<ServerMsg, { t: "tap" }>[] = [];
+  const karts: Extract<ServerMsg, { t: "karts" }>[] = [];
   const waiters: { pred: (s: PublicState) => boolean; resolve: (s: PublicState) => void }[] = [];
   ws.onmessage = (ev) => {
     const m = JSON.parse(String(ev.data)) as ServerMsg;
@@ -36,6 +38,7 @@ function client(query: string) {
     if (m.t === "power") powers.push(m);
     if (m.t === "help") helpMsgs.push(m);
     if (m.t === "tap") taps.push(m);
+    if (m.t === "karts") { karts.push(m); if (karts.length > 400) karts.shift(); }
     if (m.t !== "state") return;
     last = m.s;
     for (const w of [...waiters]) if (w.pred(m.s)) { waiters.splice(waiters.indexOf(w), 1); w.resolve(m.s); }
@@ -47,7 +50,7 @@ function client(query: string) {
       setTimeout(() => reject(new Error("délai dépassé")), ms);
     });
   const open = new Promise((r) => (ws.onopen = r));
-  return { ws, until, open, reacts, powers, errors, helpMsgs, taps, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+  return { ws, until, open, reacts, powers, errors, helpMsgs, taps, karts, send: (m: unknown) => ws.send(JSON.stringify(m)) };
 }
 
 const admin = (await call<{ token: string }>("/api/admin/login", { method: "POST", json: { pin: PIN } })).token;
@@ -345,6 +348,61 @@ host.send({ t: "host", action: "reveal" });
 s = await host.until((x) => x.phase === "reveal" && x.question?.type === "race");
 assert(s.reveal!.detail[kevin.id]?.includes("Croqué") && s.reveal!.points[emilie.id]! > 0 && s.reveal!.points[julie.id]! > s.reveal!.points[emilie.id]!,
   `classement de la course : Julie ${s.reveal!.points[julie.id]}, Émilie ${s.reveal!.points[emilie.id]}, Kevin ${s.reveal!.points[kevin.id]} (croqué)`);
+host.send({ t: "host", action: "next" });
+await host.until((x) => x.phase === "podium");
+host.send({ t: "host", action: "close" });
+await host.until((x) => x.phase === "idle");
+
+// 🌭 Le Grand Prix Merguez-di : Julie roule pour vrai le long de la piste, Kevin et Émilie restent au garage.
+const quiz6 = await call<{ id: string }>(`/api/quizzes/${addDays(dayStr(), 5)}`, {
+  method: "PUT", headers: A, json: { theme: "Grand Prix", status: "ready", questions: [{ type: "kart", prompt: "Le Grand Prix!", timeLimit: 120, data: { track: "cafeteria", laps: 1, bots: true } }] },
+});
+host.send({ t: "host", action: "open", quizId: quiz6.id });
+await host.until((x) => x.phase === "lobby");
+host.send({ t: "host", action: "next" });
+s = await julie.until((x) => x.phase === "question" && x.question?.type === "kart");
+const kq = s.question!.id;
+const go0 = s.kart!.go;
+assert(s.kart!.track === "cafeteria" && s.kart!.laps === 1, "🌭 grand prix : la piste et le nombre de tours sont annoncés");
+const geom = trackGeom("cafeteria");
+const far = pointAt(geom, geom.len / 2);
+julie.send({ t: "kpos", qid: kq, x: far.x, y: far.y, a: far.a, v: 30, fx: 0 });
+await Bun.sleep(300);
+assert(!julie.karts.some((m) => m.k.some((k) => k.id === julie.id && Math.hypot(k.x - far.x, k.y - far.y) < 50)), "avant le feu vert, une position lointaine est ignorée");
+const picks: [typeof julie, "taco" | "poutine" | "sushi", "toaster" | "chariot" | "lunch"][] = [[julie, "taco", "toaster"], [kevin, "poutine", "chariot"], [emilie, "sushi", "lunch"]];
+for (const [b, pilot, kart] of picks) b.send({ t: "kpick", qid: kq, pilot, kart, ready: true });
+s = await host.until((x) => !!x.kart && x.kart.go < go0 && Object.values(x.kart.entries).filter((e) => e.ready && !e.bot).length === 3);
+await Bun.sleep(Math.max(0, s.kart!.go - Date.now()) + 150);
+assert(s.kart!.go - go0 < 0 && s.kart!.order.length > 3, `tout le monde est prêt : le feu vert avance (${s.kart!.order.length} karts sur la grille, bots compris)`);
+// Julie part de sa case de grille (derrière la ligne) : on déroule s de −len à len × tours.
+const g0 = julie.karts.at(-1)?.k.find((k) => k.id === julie.id);
+if (!g0) throw new Error("pas de kart de Julie");
+const proj = project(geom, g0.x, g0.y);
+let ds = proj.s > geom.len / 2 ? proj.s - geom.len : proj.s;
+let teleported = false, tpRejected = false;
+while (ds < geom.len) {
+  ds += 2; // 40 m/s × 50 ms
+  const p = pointAt(geom, ds);
+  julie.send({ t: "kpos", qid: kq, x: p.x, y: p.y, a: p.a, v: 40, fx: 0 });
+  if (!teleported && ds > 300) {
+    teleported = true;
+    const tp = pointAt(geom, ds + 250);
+    julie.send({ t: "kpos", qid: kq, x: tp.x, y: tp.y, a: tp.a, v: 40, fx: 0 });
+    await Bun.sleep(300); // le temps d'un instantané : Julie doit rester sur la piste, pas 250 m plus loin
+    const me = julie.karts.at(-1)?.k.find((k) => k.id === julie.id);
+    tpRejected = !!me && Math.hypot(me.x - tp.x, me.y - tp.y) > 100;
+  }
+  await Bun.sleep(50);
+}
+assert(teleported && tpRejected, "après le feu vert, une position téléportée 250 m plus loin est rejetée");
+s = await host.until((x) => !!x.kart?.finished.some((f) => f.id === julie.id), 6000);
+assert(s.kart!.finished[0]!.id === julie.id && s.kart!.finished[0]!.place === 1, `Julie franchit l'arrivée en 1re place (${(s.kart!.finished[0]!.time / 1000).toFixed(1)} s)`);
+const lastK = julie.karts.at(-1)!;
+assert(lastK.k.some((k) => k.id.startsWith("bot:")), `les bots roulent : ${lastK.k.filter((k) => k.id.startsWith("bot:")).length} dans les messages karts`);
+host.send({ t: "host", action: "reveal" }); // Kevin et Émilie ne finissent pas : on évite d'attendre les 30 s de grâce
+s = await host.until((x) => x.phase === "reveal" && x.question?.type === "kart");
+assert(s.reveal!.points[julie.id]! >= 1200, `révélation : Julie ${s.reveal!.points[julie.id]} pts (1 000 + vitesse + podium)`);
+assert(s.kart!.final!.some((f) => f.id.startsWith("bot:")) && s.kart!.final![0]!.id === julie.id, `le classement final compte ${s.kart!.final!.length} karts, bots compris, Julie en tête`);
 host.send({ t: "host", action: "next" });
 await host.until((x) => x.phase === "podium");
 host.send({ t: "host", action: "close" });
