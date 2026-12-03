@@ -7,9 +7,9 @@ import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
 import { isKartArt } from "./kart/art";
-import { driveInput, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, NEAR_FADE, NEAR_GONE, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
+import { driveInput, endCountdown, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, NEAR_FADE, NEAR_GONE, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
 import { createEngine } from "../web/kart/audio";
-import { RaceClient, raceClientFor } from "../web/kart/client";
+import { RaceClient, raceClientFor, type Hud } from "../web/kart/client";
 import { wsSend } from "../web/lib";
 import type { ClientMsg, ItemKind, KartEvent, KartId, KartSnap, Player, PublicState, QData, Question, ServerMsg, Shot } from "./shared";
 
@@ -308,7 +308,7 @@ describe("la course côté serveur", () => {
   function setup(ids: string[], data: Partial<QData> = {}, autoTick = false) {
     const clock = { t: 0 };
     const rng = { fn: seeded(42) };   // remplaçable : les tests d'objets forcent le tirage
-    const log = { msgs: [] as ServerMsg[], priv: [] as { id: string; m: ServerMsg }[], finishes: [] as { id: string; run: KartRun; at: number }[], ends: 0, changes: 0 };
+    const log = { msgs: [] as ServerMsg[], priv: [] as { id: string; m: ServerMsg }[], finishes: [] as { id: string; run: KartRun; at: number }[], ends: 0, why: [] as string[], changes: 0 };
     const q: Question = {
       id: "q1", type: "kart", prompt: "Grand Prix", emoji: "🏎️", imageId: null, timeLimit: 180, speedBonus: true, doublePoints: false,
       data: { track: "cafeteria", laps: 3, bots: true, ...data },
@@ -317,7 +317,7 @@ describe("la course côté serveur", () => {
       q, startedAt: 0, racers: ids.map(player), now: () => clock.t, rand: () => rng.fn(),
       publish: (m) => log.msgs.push(m), publishTo: (id, m) => log.priv.push({ id, m }),
       onFinish: (id, run, at) => log.finishes.push({ id, run, at }),
-      onEnd: () => log.ends++, onChange: () => log.changes++, autoTick,
+      onEnd: (why) => { log.ends++; log.why.push(why); }, onChange: () => log.changes++, autoTick,
     });
     return { race, clock, log, rng, g: trackGeom(q.data.track!) };
   }
@@ -598,8 +598,32 @@ describe("la course côté serveur", () => {
     k.clock.t = st.endAt!;
     k.race.tick();
     expect(k.log.ends).toBe(1);
+    expect(k.log.why).toEqual(["grace"]);               // fin forcée : Game révèle sans le délai de 4 s
     k.race.tick();
     expect(k.log.ends).toBe(1);
+  });
+
+  test("R31 : après la fin forcée, plus d'arrivée ni de tour compté (même une position en attente au tic de la fin)", () => {
+    const k = setup(["a", "b"], { laps: 1 });
+    readyAll(k, ["a", "b"]);
+    k.clock.t = k.race.publicState().go;
+    drive(k, ["a", "b"], () => k.log.finishes.length > 0);   // a part 3,5 m devant b : b est juste avant la ligne
+    const { endAt } = k.race.publicState();
+    k.clock.t = endAt!;
+    k.race.pos("b", posAt(k.g, sOf(k, "b") + 6));      // franchirait la ligne
+    k.race.tick();
+    expect(k.log.ends).toBe(1);
+    expect(k.log.why).toEqual(["grace"]);
+    expect(k.log.finishes.map((f) => f.id)).toEqual(["a"]);
+    expect(k.race.publicState().finished.map((f) => f.id)).toEqual(["a"]);
+    expect(k.log.msgs.some((m) => m.t === "kev" && m.ev.k === "finish" && m.ev.id === "b")).toBe(false);
+    const before = k.race.selfState("b")!;
+    k.clock.t += 50;
+    k.race.pos("b", posAt(k.g, sOf(k, "b") + 8));      // après la fin : ignorée
+    k.race.tick();
+    expect(k.race.selfState("b")).toEqual(before);
+    expect(k.log.finishes).toHaveLength(1);
+    expect(k.race.results().map((r) => r.id)).toEqual(["b"]);   // noté selon sa progression
   });
 
   test("tous les humains arrivés → onEnd tout de suite", () => {
@@ -614,6 +638,7 @@ describe("la course côté serveur", () => {
     drive(k, ["a", "b"], () => k.log.finishes.length > 1);
     expect(k.log.finishes.map((f) => f.id)).toEqual(["a", "b"]);   // a part 3,5 m devant b
     expect(k.log.ends).toBe(1);
+    expect(k.log.why).toEqual(["finished"]);            // tous arrivés : Game laisse voir la fin 4 s
     expect(k.clock.t).toBeLessThan(endAt!);
     expect(k.race.publicState().finished.map((f) => f.place)).toEqual([1, 2]);
     expect(k.log.msgs).toContainEqual({ t: "toast", msg: "🏁 B arrive 2e." });
@@ -1333,6 +1358,29 @@ describe("le client de course : décor, tactile, moteur, envois", () => {
     run(c, GO, GO + 1000);
     expect(kartOf(c).kart!.v).toBeGreaterThan(5);
     expect(kartOf(c).stallUntil).toBeLessThanOrEqual(GO);
+  });
+
+  test("R31 : en course, « Fin de la course dans N s » tant que endAt est fixé ; rien avant, ni une fois arrivé", () => {
+    expect(endCountdown(null, 5000)).toBeNull();
+    expect(endCountdown(17_300, 5000)).toBe(13);
+    expect(endCountdown(17_300, 17_000)).toBe(1);
+    expect(endCountdown(17_300, 19_000)).toBe(0);
+    const c = new RaceClient({ q, me, offset: { current: 0 }, send: () => true });
+    c.setTouch(true);
+    c.update(state, false);
+    run(c, GO - 2500, GO + 1000);
+    const huds: Hud[] = [], pub = c as unknown as { onHud: (h: Hud) => void; publish(now: number): void };
+    pub.onHud = (h) => huds.push(h);
+    pub.publish(GO + 1000);
+    expect(huds.at(-1)!.endIn).toBeNull();          // personne n'est arrivé
+    c.update({ ...state, kart: { ...state.kart!, endAt: GO + 31_000 } } as PublicState, false);
+    pub.publish(GO + 1000);
+    expect(huds.at(-1)!.endIn).toBe(30);
+    pub.publish(GO + 30_100);
+    expect(huds.at(-1)!.endIn).toBe(1);
+    c.message({ t: "kev", ev: { k: "finish", id: "me", place: 2 } });
+    pub.publish(GO + 30_200);
+    expect(huds.at(-1)!.endIn).toBeNull();          // arrivé : il ne court plus contre la montre
   });
 
   test("au clavier, sans toucher l'accélérateur, le kart reste sur la grille", () => {

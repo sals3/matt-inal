@@ -13,7 +13,7 @@ import { prebuildBackdrop } from "./backdrop";
 import { chaseCam } from "./camera";
 import { buildFloor, drawSprites, drawWorld, type Floor, type SpriteDraw } from "./render";
 import {
-  driveInput, INTERP_MS, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, pushSnap, resumeLap, roulette,
+  driveInput, endCountdown, INTERP_MS, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, pushSnap, resumeLap, roulette,
   shotHitsMe, sugarBump, type Seen, type Snapshot,
 } from "./sim";
 import { drawBox, drawDecor, drawRacer, drawShot, PILOTS } from "./sprites";
@@ -47,6 +47,7 @@ export interface Hud {
   msg: string; bubble: string;
   mustard: boolean; pieWarn: boolean; wrongWay: boolean;
   finish: number | null; finishBig: boolean;
+  endIn: number | null;   // fin forcée (30 s après le premier arrivé) : secondes qui restent, pour qui roule encore
   watching: string | null;
   over: boolean;
 }
@@ -654,6 +655,7 @@ export class RaceClient {
       pieWarn: this.pies.some((p) => p.to === me && now < p.land) && mode === "race",
       wrongWay: mode === "race" && this.wrongSince > 0 && now - this.wrongSince > 1000,
       finish: this.finishPlace, finishBig: this.finishPlace !== null && now - this.finishAt < FINISH_SHOW_MS,
+      endIn: mode === "race" && this.finishPlace === null && !this.done ? endCountdown(kp.endAt, now) : null,
       watching,
       over: this.done && this.finishPlace === null,
     };

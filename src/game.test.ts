@@ -16,8 +16,8 @@ function setup(count = 1) {
   game.open(quiz.id);
   return { game, msgs };
 }
-/** Simule la fin de course « tous les humains sont arrivés » (le rappel que KartRace appelle). */
-const endRace = (game: Game) => (game.kart as unknown as { o: { onEnd: () => void } }).o.onEnd();
+/** Simule la fin de course (le rappel que KartRace appelle) : tous les humains arrivés, ou fin forcée 30 s après le premier. */
+const endRace = (game: Game, why: "finished" | "grace" = "finished") => (game.kart as unknown as { o: { onEnd: (w: string) => void } }).o.onEnd(why);
 
 describe("Grand Prix dans la partie", () => {
 
@@ -31,6 +31,17 @@ describe("Grand Prix dans la partie", () => {
     await Bun.sleep(2300);
     expect(game.phase).toBe("question");   // 3,8 s : pas encore
     await Bun.sleep(500);
+    expect(game.phase).toBe("reveal");
+    game.close();
+  }, 10_000);
+
+  test("R31 : fin forcée (30 s après le premier arrivé) → révélation en 900 ms, sans le délai de 4 s", async () => {
+    const { game } = setup();
+    game.next();
+    endRace(game, "grace");
+    await Bun.sleep(700);
+    expect(game.phase).toBe("question");
+    await Bun.sleep(450);
     expect(game.phase).toBe("reveal");
     game.close();
   }, 10_000);

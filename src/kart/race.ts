@@ -16,10 +16,13 @@ export interface KartRaceOpts {
   now: () => number; rand: () => number;
   publish: (m: ServerMsg) => void; publishTo: (id: string, m: ServerMsg) => void;
   onFinish: (id: string, run: KartRun, at: number) => void;      // at : ms depuis startedAt (pour saveAnswers)
-  onEnd: () => void;                                             // course finie (tous arrivés ou fin forcée) → Game.doReveal()
+  onEnd: (why: KartEnd) => void;                                 // course finie → Game.doReveal() (après 4 s si tous arrivés)
   onChange: () => void;                                          // l'état public a changé → Game.broadcastSoon()
   autoTick?: boolean;                                            // false dans les tests : on appelle tick() à la main
 }
+
+/** Pourquoi la course finit : tous les humains présents sont arrivés, ou 30 s se sont écoulées depuis le premier (fin forcée). */
+export type KartEnd = "finished" | "grace";
 
 const PILOTS: PilotId[] = ["poutine", "hotdog", "pizza", "taco", "sushi", "croissant", "beigne", "brocoli"];
 const KART_IDS = Object.keys(KARTS) as KartId[];
@@ -156,6 +159,7 @@ export class KartRace {
     if (this.stopped) return;
     const now = this.o.now();
     this.sync(now);
+    if (this.ended) return;   // course finie : plus de tours ni d'arrivées, même dans l'attente de la révélation
     const r = this.racers.get(id);
     if (!r || r.bot || r.finishedAt !== undefined || now < this.go) return;
     if (![m.x, m.y, m.a, m.v, m.fx].every(Number.isFinite)) return;
@@ -249,7 +253,7 @@ export class KartRace {
     this.strike(a.by, id, a.item);
   }
 
-  /** Grille au décompte, positions en attente, tirs, instantané un tic sur deux, fin forcée 30 s après le premier humain. */
+  /** Fin forcée et grille au décompte (sync), positions en attente, bots, tirs, instantané un tic sur deux. */
   tick(): void {
     if (this.stopped) return;
     const now = this.o.now();
@@ -261,7 +265,6 @@ export class KartRace {
     this.landPies(now);
     if (this.attacks.length) this.attacks = this.attacks.filter((a) => now <= a.until);
     if (this.gridFixed && ++this.ticks % 2 === 0) this.o.publish({ t: "karts", at: now, k: this.snaps() });
-    if (this.endAt !== null && now >= this.endAt) this.end();
   }
 
   publicState(): KartPublic {
@@ -333,9 +336,14 @@ export class KartRace {
     this.sync(now);
   }
 
-  /** La grille se fixe au début du décompte (go − COUNTDOWN_MS). */
+  /**
+   * Met la course à l'heure, à chaque message comme à chaque tic : la grille se fixe au début du décompte
+   * (go − COUNTDOWN_MS) ; la fin forcée tombe dès endAt, AVANT d'appliquer quoi que ce soit (une position en attente
+   * qui franchirait la ligne après la fin ne compte pas).
+   */
   private sync(now: number): void {
     if (!this.gridFixed && now >= this.go - COUNTDOWN_MS) this.fixGrid();
+    if (this.endAt !== null && now >= this.endAt) this.end("grace");
   }
 
   /** Humains mélangés derrière, bots devant (pilotes restants), au plus GRID_MAX karts. */
@@ -377,6 +385,7 @@ export class KartRace {
   private apply(r: Racer, now: number): void {
     const m = r.pending!;
     r.pending = undefined;
+    if (this.ended) return;
     const cap = (VMAX_ABS * (now - r.at)) / 1000 + POS_SLACK;
     if (Math.hypot(m.x - r.x, m.y - r.y) > cap) return;   // pas de téléportation : on garde l'ancienne
     const p = project(this.g, m.x, m.y, r.hint);
@@ -511,7 +520,9 @@ export class KartRace {
         const r = this.racers.get(id)!;
         stepBot(bot, this.g, BOT_STEP_MS / 1000, this.botAt, lead, progress(r.lap, this.g), this.o.rand);
         const k = bot.k;
-        Object.assign(r, { x: k.x, y: k.y, a: k.a, v: k.v, hint: k.hint, fx: kartFx(k, this.botAt), at: this.botAt, lap: advanceLap(r.lap, k.s, this.g, this.laps) });
+        Object.assign(r, { x: k.x, y: k.y, a: k.a, v: k.v, hint: k.hint, fx: kartFx(k, this.botAt), at: this.botAt });
+        if (this.ended) continue;   // course finie : ils roulent encore à l'écran, mais plus rien ne compte
+        r.lap = advanceLap(r.lap, k.s, this.g, this.laps);
         if (r.finishedAt === undefined && isFinished(r.lap, this.laps)) this.finish(r, this.botAt);
       }
     }
@@ -562,13 +573,13 @@ export class KartRace {
   /** Tous les humains encore là sont arrivés : la course est finie. */
   private checkAllFinished(): void {
     const present = [...this.racers.values()].filter((x) => !x.bot && !this.gone.has(x.id));
-    if (present.length && present.every((x) => x.finishedAt !== undefined)) this.end();
+    if (present.length && present.every((x) => x.finishedAt !== undefined)) this.end("finished");
   }
 
-  private end(): void {
+  private end(why: KartEnd): void {
     if (this.ended) return;
     this.ended = true;
-    this.o.onEnd();
+    this.o.onEnd(why);
   }
 
   /** Les arrivés d'abord (par heure d'arrivée), puis les autres par progression. */

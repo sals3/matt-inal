@@ -117,6 +117,9 @@ export function lights(now: number, go: number): 0 | 1 | 2 | 3 | "go" | null {
   return n >= 4 ? 0 : (n as 1 | 2 | 3);
 }
 
+/** « Fin de la course dans N s » : secondes entières qui restent avant la fin forcée (heure serveur), null sans fin fixée. */
+export const endCountdown = (endAt: number | null, now: number): number | null => (endAt === null ? null : Math.max(0, Math.ceil((endAt - now) / 1000)));
+
 // Position physique des touches (KeyboardEvent.code) : WASD reste en place sur un clavier AZERTY.
 const KEYS: Record<string, keyof Input | "use"> = {
   ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",

@@ -78,6 +78,7 @@ function RaceHud({ h, touch }: { h: Hud; touch: boolean }): JSX.Element {
         <small>Tour {h.lap}/{h.laps}</small>
       </div>
       <div className="kh-time mono">{h.time}</div>
+      {h.endIn !== null && <div className={`kh-end${h.endIn <= 10 ? " low" : ""}`} role="status">⏱️ Fin de la course dans <b className="mono">{h.endIn} s</b></div>}
       {h.mode !== "watch" && (
         <div className={`kh-item${h.rolling ? " rolling" : ""}${h.item ? " full" : ""}`} aria-label={h.item ? "Objet en main" : "Pas d'objet"}>
           <span>{h.face}</span>

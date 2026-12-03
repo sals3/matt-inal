@@ -9,6 +9,8 @@ import {
 
 /** Délai de grâce après le chrono, pour la latence réseau. */
 const GRACE_MS = 600;
+/** Tout le monde a répondu (ou fin forcée du Grand Prix) : la révélation suit presque tout de suite. */
+const REVEAL_SOON_MS = 900;
 /** Grand Prix : une fois tous les humains arrivés, on laisse voir la fin de course avant de révéler. */
 export const FINISH_REVEAL_MS = 4000;
 
@@ -212,8 +214,9 @@ export class Game {
         now: () => Date.now(), rand: Math.random,
         publish: (m) => this.publish(m), publishTo: (id, m) => this.publishTo(id, m),
         onFinish: (id, run, at) => { this.answers.set(id, { playerId: id, value: run, at, away: this.away.has(id) }); },
-        // Le dernier arrivé voit son « 🏁 2e! » et la course des bots avant la révélation (le chrono et « Révéler maintenant » passent avant).
-        onEnd: () => { this.timers.push(setTimeout(() => this.doReveal(), FINISH_REVEAL_MS)); },
+        // Tous arrivés : le dernier voit son « 🏁 2e! » et la course des bots avant la révélation (le chrono et « Révéler
+        // maintenant » passent avant). Fin forcée (30 s après le premier) : ceux qui roulaient voyaient le compte à rebours.
+        onEnd: (why) => { this.timers.push(setTimeout(() => this.doReveal(), why === "finished" ? FINISH_REVEAL_MS : REVEAL_SOON_MS)); },
         onChange: () => this.broadcastSoon(),
       });
     }
@@ -251,7 +254,7 @@ export class Game {
   /** Tout le monde a répondu (sauf l'auteur de la question) : on révèle sans attendre la fin du chrono. */
   private revealIfAllDone(q: Question) {
     const expected = [...this.presence.keys()].filter((id) => id !== q.authorId);
-    if (expected.length > 0 && expected.every((id) => this.answers.has(id))) this.timers.push(setTimeout(() => this.doReveal(), 900));
+    if (expected.length > 0 && expected.every((id) => this.answers.has(id))) this.timers.push(setTimeout(() => this.doReveal(), REVEAL_SOON_MS));
   }
 
   /** 🏎️ La course visée par un message `k*`, seulement pendant la question affichée. */
