@@ -3,6 +3,7 @@ import { type Player, type PowerKind, type PublicState } from "../src/shared";
 import { ApplauseStars, HelpBox, ItemBoxReveal, ItemsCard, PowerBar, PowerLine, RecoverForm, RecoveryBox, ShellBanner, StakePicker, SubmitQuestion, useInventory } from "./fun";
 import { api, auth, AVATARS, COLORS, confetti, frDay, fmt, ord, sfx, signed, toast, uploadImage, useAwayWatch, useCountdown, useGame } from "./lib";
 import { HuntBoard } from "./hunt";
+import { KartGame } from "./kart/KartGame";
 import { RaceGame } from "./race";
 import { Avatar, FloatingReactions, Podium, QHead, RevealPanel, Shape, SHAPE_NAMES, TeaseBar, Timer, Visual } from "./ui";
 
@@ -108,7 +109,7 @@ function PlayerGame({ me, setMe }: { me: Player; setMe: (p: Player) => void }) {
   if (editing) return <ProfileForm me={me} onDone={(p) => { setMe(p); setEditing(false); }} onCancel={() => setEditing(false)} />;
 
   return (
-    <div className="player">
+    <div className={`player${s?.phase === "question" && s.question?.type === "kart" ? " kart" : ""}`}>
       <div className={`stage${s?.question?.type === "music" && (s.phase === "question" || s.phase === "reveal") ? " music" : ""}`}>
         {!s ? <div className="lobby"><p className="muted">Connexion à la partie…</p></div>
           : s.phase === "idle" ? (proposing ? <SubmitQuestion onClose={() => setProposing(false)} /> : <Idle me={me} onPropose={() => setProposing(true)} />)
@@ -213,7 +214,7 @@ function QuestionView({ s, me, g, inv }: { s: PublicState; me: Player; g: Return
 
   const zoom = q.type === "zoom" && !answered ? 1 + 6 * frac : 1;
   const blur = q.type === "zoom" && !answered ? 7 * frac : 0;
-  const tip = { zoom: "L'image dézoome avec le temps : plus tu réponds tôt, plus le bonus est gros.", majority: "Pas de bonne réponse : tu gagnes si tu choisis comme la majorité.", closest: "Le plus proche gagne au moins 500 pts.", race: "Change de couloir (flèches ↑ ↓, ou touche le haut ou le bas du jeu). Évite les requins, les filets et les méduses ; attrape les ⚡.", hunt: "Clique les objets dans le décor. Un clic dans le vide t'étourdit 1,5 s : pas de clics au hasard!", music: "Matt joue en direct. Chaque indice débloqué enlève 150 pts. L'orthographe approximative est acceptée." }[q.type as string];
+  const tip = { zoom: "L'image dézoome avec le temps : plus tu réponds tôt, plus le bonus est gros.", majority: "Pas de bonne réponse : tu gagnes si tu choisis comme la majorité.", closest: "Le plus proche gagne au moins 500 pts.", race: "Change de couloir (flèches ↑ ↓, ou touche le haut ou le bas du jeu). Évite les requins, les filets et les méduses ; attrape les ⚡.", hunt: "Clique les objets dans le décor. Un clic dans le vide t'étourdit 1,5 s : pas de clics au hasard!", kart: "Flèches (ou WASD) pour piloter, Espace pour déraper (relâche pour un mini-turbo), X pour lancer ton objet. Au cell, l'accélération est automatique : touche les boutons.", music: "Matt joue en direct. Chaque indice débloqué enlève 150 pts. L'orthographe approximative est acceptée." }[q.type as string];
 
   return (
     <>
@@ -232,6 +233,8 @@ function QuestionView({ s, me, g, inv }: { s: PublicState; me: Player; g: Return
         <HuntBoard key={q.id} q={q} done={done} send={g.send} onTap={g.onTap} />
       ) : q.type === "race" ? (
         <RaceGame key={q.id} q={q} s={s} me={me} offset={g.offset} done={done} send={g.send} />
+      ) : q.type === "kart" ? (
+        <KartGame key={q.id} q={q} s={s} me={me} offset={g.offset} done={done} send={g.send} onKart={g.onKart} />
       ) : q.type === "closest" ? (
         <div className="guess">
           <div className="guess-num">{guess}</div>
@@ -270,7 +273,7 @@ function QuestionView({ s, me, g, inv }: { s: PublicState; me: Player; g: Return
       {!wentAway && !done && <p className="muted small brain-note">🧠 Reste sur le quiz (cet onglet, cette fenêtre) jusqu'à ta réponse pour la prime cerveau (+100).{q.data.strict ? " Mode strict : quitter le quiz donne 0." : ""}</p>}
       {done && (
         <div className="lockmsg">
-          {answered ? (q.type === "hunt" ? "Tout trouvé!" : q.type === "race" ? "Ta course est finie." : "Réponse verrouillée.") : "Temps écoulé!"} En attente des autres…
+          {answered ? (q.type === "hunt" ? "Tout trouvé!" : q.type === "race" || q.type === "kart" ? "Ta course est finie." : "Réponse verrouillée.") : "Temps écoulé!"} En attente des autres…
           <span className="mono">{s.answered.length} / {s.presence.length}</span>
           <span className="row" style={{ gap: 4 }}>{s.answered.map((id) => <Avatar key={id} p={s.players[id]} size="sm" />)}</span>
         </div>
@@ -287,6 +290,7 @@ function RevealView({ s, me, onRate }: { s: PublicState; me: Player; onRate: (n:
   const ok = (pts ?? 0) > 0;
   const title = author ? (author.bonus ? "Question bien dosée!" : "Pas assez dosée…")
     : q.type === "race" ? (r.detail[me.id]?.startsWith("🏁") ? "À l'arrivée!" : r.detail[me.id]?.startsWith("🦈") ? "Croqué!" : didAnswer ? "Belle nage!" : "Resté au quai!")
+    : q.type === "kart" ? (/^🏁 [123](er|e) /.test(r.detail[me.id] ?? "") ? "Sur le podium!" : r.detail[me.id]?.startsWith("🏁") ? "Au fil d'arrivée!" : didAnswer ? "Belle course!" : "Resté au garage!")
     : q.type === "hunt" ? (!didAnswer ? "Bredouille!" : r.detail[me.id]?.startsWith("Tout trouvé") ? "Tout trouvé!" : ok ? "Pas mal, l'œil!" : "Bredouille!")
     : !didAnswer ? "Trop tard!" : q.type === "majority" ? (ok ? "Tu penses comme la gang!" : "Esprit libre!") : q.type === "closest" ? (r.detail[me.id] === "Dans le mille" ? "Dans le mille!" : ok ? "Pas loin!" : "Matt t'a eu.") : ok ? "Bonne réponse!" : "Oups!";
   const last = s.qIndex === s.qCount - 1;

@@ -91,6 +91,27 @@ export function stepShot(sim: ShotSim, shot: Shot, dt: number, g: TrackGeom, tar
   if (++sim.bounces >= MAX_BOUNCES) sim.alive = false;
 }
 
+/** Un tir en jeu, simulé jusqu'à `t` = shot.at + k × SHOT_STEP_MS (heure serveur). */
+export interface LiveShot { shot: Shot; sim: ShotSim; t: number }
+
+export function liveShot(shot: Shot, g: TrackGeom): LiveShot {
+  return { shot, sim: initShot(shot, g), t: shot.at };
+}
+
+/**
+ * Avance un tir à pas fixe (SHOT_STEP_MS) de `live.t` jusqu'à `now` (heure serveur) ; le reste attend l'appel suivant.
+ * Le serveur et chaque navigateur passent par ici : au même instant simulé, ils ont le même état, quel que soit leur
+ * rythme. `targetOf` donne la position de la cible du chou ; après chaque pas, `onStep` peut arrêter (vrai : touché, retiré).
+ */
+export function advanceShot(live: LiveShot, now: number, g: TrackGeom, targetOf: (id: string) => { x: number; y: number } | undefined, onStep?: () => boolean): void {
+  const target = live.shot.target;
+  while (live.sim.alive && now - live.t >= SHOT_STEP_MS) {
+    stepShot(live.sim, live.shot, SHOT_STEP_MS / 1000, g, target === undefined ? undefined : targetOf(target));
+    live.t += SHOT_STEP_MS;
+    if (onStep?.()) return;
+  }
+}
+
 /** Un tir ne touche jamais son propre lanceur pendant ce délai (il part de son nez) : serveur et navigateurs. */
 export const OWN_SHOT_GRACE_MS = 600;
 

@@ -74,6 +74,11 @@ function panoFor(g: TrackGeom): Pano {
   return p;
 }
 
+/** Construit d'avance le panorama de la piste (au garage, une fois la police d'affichage chargée) : rien de lourd en course. */
+export function prebuildBackdrop(g: TrackGeom): void {
+  panoFor(g);
+}
+
 // Abscisse à l'écran d'un point du panorama (en tenant compte du bouclage), `margin` px de panorama à gauche.
 function panoX(x: number, left: number, s: number, margin: number): number {
   let d = (((x - left) % PANO_W) + PANO_W) % PANO_W;

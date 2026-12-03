@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom, wallDist } from "./kart/track";
-import { FX, KARTS, kartFx, newKart, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
+import { FX, KARTS, kartFx, newKart, PAD, padBoost, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
 import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type KartRun, type LapState } from "./kart/rules";
-import { applyHit, applyOwnItem, OWN_SHOT_GRACE_MS, SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
+import { advanceShot, applyHit, applyOwnItem, liveShot, OWN_SHOT_GRACE_MS, SHOT, SHOT_STEP_MS, initShot, itemTier, rollItem, stepShot } from "./kart/items";
 import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
 import { isKartArt } from "./kart/art";
-import type { ItemKind, KartEvent, KartId, Player, QData, Question, ServerMsg, Shot } from "./shared";
+import { interpolate, keyAction, lapShown, leaderToWatch, lights, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
+import type { ItemKind, KartEvent, KartId, KartSnap, Player, QData, Question, ServerMsg, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
   const g = trackGeom(id);
@@ -188,6 +189,59 @@ describe("objets", () => {
     const sim = initShot(shot, g);
     for (let i = 0; i < 240 && Math.hypot(sim.x - t.x, sim.y - t.y) > SHOT.hitRadius; i++) stepShot(sim, shot, 1 / 60, g, t);
     expect(Math.hypot(sim.x - t.x, sim.y - t.y)).toBeLessThanOrEqual(SHOT.hitRadius);
+  });
+});
+
+describe("le pas fixe partagé des tirs (serveur et navigateurs)", () => {
+  const g = trackGeom("cafeteria"), p = pointAt(g, 50);
+  const ball = (): Shot => ({ id: "s", kind: "meatball", owner: "a", x: p.x, y: p.y, a: p.a + 0.6, at: 1000 });
+  /** Avance la même boulette jusqu'à `end` avec des appels espacés de `gap(i)` ms. */
+  const run = (gap: (i: number) => number, end: number) => {
+    const live = liveShot(ball(), g);
+    for (let i = 0, now = 1000; now < end; i++) { now = Math.min(end, now + gap(i)); advanceShot(live, now, g, () => undefined); }
+    return live;
+  };
+  test("part de shot.at, avance par pas de SHOT_STEP_MS et ne dépasse jamais now", () => {
+    const live = liveShot(ball(), g);
+    expect(live.t).toBe(1000);
+    advanceShot(live, 1000 + SHOT_STEP_MS * 2.5, g, () => undefined);
+    expect(live.t).toBeCloseTo(1000 + SHOT_STEP_MS * 2, 6);
+    expect(live.sim.age).toBeCloseTo(SHOT_STEP_MS * 2, 6);
+  });
+  test("même état au même instant, quel que soit le rythme des appels (60 i/s, saccadé, un seul appel en retard)", () => {
+    const end = 1000 + 1500;
+    const steady = run(() => 1000 / 60, end);
+    const jittery = run((i) => [34, 3, 50, 17, 61, 8, 33][i % 7]!, end);
+    const late = run(() => 5000, end);
+    expect(steady.sim.bounces).toBeGreaterThan(0);
+    expect(jittery.t).toBe(steady.t); expect(jittery.sim).toEqual(steady.sim);
+    expect(late.t).toBe(steady.t); expect(late.sim).toEqual(steady.sim);
+  });
+  test("le rappel après chaque pas peut arrêter la simulation (touché)", () => {
+    const live = liveShot(ball(), g);
+    let n = 0;
+    advanceShot(live, 5000, g, () => undefined, () => ++n === 3);
+    expect(n).toBe(3);
+    expect(live.t).toBeCloseTo(1000 + 3 * SHOT_STEP_MS, 6);
+  });
+  test("le chou suit la position que donne targetOf pour sa cible", () => {
+    const t = pointAt(g, 140, 3), asked: string[] = [];
+    const live = liveShot({ id: "c", kind: "sprout", owner: "a", x: p.x, y: p.y, a: p.a, at: 0, target: "b" }, g);
+    advanceShot(live, 4000, g, (id) => { asked.push(id); return t; }, () => Math.hypot(live.sim.x - t.x, live.sim.y - t.y) <= SHOT.hitRadius);
+    expect(new Set(asked)).toEqual(new Set(["b"]));
+    expect(Math.hypot(live.sim.x - t.x, live.sim.y - t.y)).toBeLessThanOrEqual(SHOT.hitRadius);
+  });
+});
+
+describe("plaques turbo (mêmes valeurs pour les humains et les bots)", () => {
+  test("à moins de 3 m d'une plaque : turbo 1 000 ms ×1,4 ; ailleurs : rien", () => {
+    expect(PAD).toEqual({ reach: 3, ms: 1000, mul: 1.4 });
+    const g = trackGeom("cabane"), pad = g.pads[1]!;
+    const on = newKart({ x: pad.x + 2, y: pad.y, a: pad.a });
+    expect(padBoost(on, g, 5000)).toBe(true);
+    expect(on.boostUntil).toBe(6000); expect(on.boostMul).toBe(1.4);
+    const off = newKart({ x: pad.x + 4, y: pad.y, a: pad.a });
+    expect(padBoost(off, g, 5000)).toBe(false); expect(off.boostUntil).toBe(0);
   });
 });
 
@@ -1104,5 +1158,103 @@ describe("les illustrations du Grand Prix (/kart-art/:file)", () => {
   });
   test("refuse les autres extensions et les autres noms", () => {
     for (const f of ["poutine.jpg", "poutine.png.exe", "poutine.PNG", "poutine", "logo.svg", "steak.png", "poutinex.png", "xpoutine.png", "", ".png"]) expect(isKartArt(f)).toBe(false);
+  });
+});
+
+describe("le client de course (fonctions pures)", () => {
+  const snap = (id: string, x: number, y: number, a = 0, more: Partial<KartSnap> = {}): KartSnap => ({ id, x, y, a, v: 20, lap: 1, place: 1, fx: 0, ...more });
+  test("pushSnap : ordre chronologique, au plus 10 instantanés, un vieux en retard est rangé à sa place", () => {
+    const buf: Snapshot[] = [];
+    for (let i = 0; i < 14; i++) pushSnap(buf, { at: 1000 + i * 66, k: [] });
+    expect(buf.length).toBe(10);
+    expect(buf[0]!.at).toBe(1000 + 4 * 66);
+    pushSnap(buf, { at: 1000 + 9.5 * 66, k: [] });
+    expect(buf.map((b) => b.at)).toEqual([...buf.map((b) => b.at)].sort((a, b) => a - b));
+    expect(buf.length).toBe(10);
+  });
+  test("interpolation entre deux instantanés, angle par le plus court chemin, vitesse de rotation", () => {
+    const buf: Snapshot[] = [];
+    pushSnap(buf, { at: 1000, k: [snap("a", 0, 0, 3.1)] });
+    pushSnap(buf, { at: 1100, k: [snap("a", 10, 4, -3.1)] });
+    const m = interpolate(buf, 1050).get("a")!;
+    expect(m.x).toBeCloseTo(5, 6); expect(m.y).toBeCloseTo(2, 6);
+    expect(Math.cos(m.a)).toBeCloseTo(-1, 3);                          // ±π, pas 0
+    expect(m.w).toBeCloseTo((2 * Math.PI - 6.2) / 0.1, 3);              // +0,083 rad en 100 ms
+  });
+  test("interpolation : avant le premier instantané on le garde ; après le dernier on extrapole au plus 150 ms", () => {
+    const buf: Snapshot[] = [];
+    pushSnap(buf, { at: 1000, k: [snap("a", 0, 0)] });
+    pushSnap(buf, { at: 1066, k: [snap("a", 2, 0), snap("b", 50, 0)] });
+    expect(interpolate(buf, 900).get("a")!.x).toBe(0);
+    expect(interpolate(buf, 1033).get("b")!.x).toBe(50);              // seulement dans le plus récent
+    expect(interpolate(buf, 1066 + 100).get("a")!.x).toBeCloseTo(2 + 20 * 0.1, 6);
+    expect(interpolate(buf, 1066 + 1000).get("a")!.x).toBeCloseTo(2 + 20 * 0.15, 6);
+    expect(interpolate([], 1000).size).toBe(0);
+  });
+  test("un tir me touche : rayon SHOT.hitRadius, mes tirs m'épargnent pendant le délai de grâce, un tir paré passe à travers", () => {
+    const g = trackGeom("cafeteria"), p = pointAt(g, 50);
+    const live = liveShot({ id: "s1", kind: "meatball", owner: "b", x: p.x, y: p.y, a: p.a, at: 0 }, g);
+    const none = new Set<string>();
+    expect(shotHitsMe(live, { x: p.x + SHOT.hitRadius - 0.1, y: p.y }, "a", none)).toBe(true);
+    expect(shotHitsMe(live, { x: p.x + SHOT.hitRadius + 0.1, y: p.y }, "a", none)).toBe(false);
+    expect(shotHitsMe(live, p, "a", new Set(["s1"]))).toBe(false);
+    const mine = liveShot({ id: "s2", kind: "meatball", owner: "a", x: p.x, y: p.y, a: p.a, at: 0 }, g);
+    expect(shotHitsMe(mine, p, "a", none)).toBe(false);
+    mine.sim.age = OWN_SHOT_GRACE_MS;
+    expect(shotHitsMe(mine, p, "a", none)).toBe(true);
+  });
+  test("bousculé par un kart au sucre à moins de 2 m (une fois par kart, jamais par soi-même)", () => {
+    const me = { x: 0, y: 0 };
+    const karts = [snap("me", 0, 0, 0, { fx: FX.SUGAR }), snap("far", 2.5, 0, 0, { fx: FX.SUGAR }), snap("plain", 1, 0), snap("sweet", 0, 1.5, 0, { fx: FX.SUGAR | FX.BOOST })];
+    expect(sugarBump(karts, me, "me", new Set())).toBe("sweet");
+    expect(sugarBump(karts, me, "me", new Set(["sweet"]))).toBeNull();
+  });
+  test("reprise en pleine course : tour du serveur, prochain point de passage d'après la position ; sur la grille : comme au départ", () => {
+    const g = trackGeom("cafeteria"), step = (st: ReturnType<typeof startLap>, from: number, to: number) => {
+      for (let s = from; s <= to; s += 5) st = advanceLap(st, ((s % g.len) + g.len) % g.len, g, 3);
+      return st;
+    };
+    const grid = resumeLap(1, g.len - 10, g, 3);
+    expect(grid).toEqual(advanceLap(startLap(), g.len - 10, g, 3));
+    expect(step(grid, g.len - 10, g.len + 20).lap).toBe(1);             // franchir la ligne au départ ne compte pas, même après 40 s sur la grille
+    const mid = resumeLap(2, g.len * 0.3, g, 3);
+    expect(mid).toEqual({ lap: 2, next: 3, s: g.len * 0.3 });
+    expect(step(mid, g.len * 0.3, g.len + 10).lap).toBe(3);             // la ligne franchie : tour suivant
+    const late = resumeLap(2, g.len - 10, g, 3);                         // fin du 2e tour : la ligne compte
+    expect(step(late, g.len - 10, g.len + 20).lap).toBe(3);
+    expect(lapShown({ lap: 4, next: 1, s: 0 }, 3)).toBe(3);
+    expect(lapShown({ lap: 0, next: 1, s: -6 }, 3)).toBe(1);
+  });
+  test("place affichée : « 1er », « 3e », sur le total", () => {
+    expect(placeLabel(1, 8)).toEqual({ big: "1er", of: "/8" });
+    expect(placeLabel(3, 12)).toEqual({ big: "3e", of: "/12" });
+  });
+  test("feux : rien au garage, prêts, 3, 2, 1 (le départ canon tombe dans le « 1 »), PARTEZ une seconde", () => {
+    const go = 30_000;
+    expect(lights(go - 4001, go)).toBeNull();
+    expect(lights(go - 4000, go)).toBe(0);
+    expect(lights(go - 3000, go)).toBe(3); expect(lights(go - 1001, go)).toBe(2);
+    expect(lights(go - 600, go)).toBe(1); expect(lights(go - 1, go)).toBe(1);
+    expect(lights(go, go)).toBe("go"); expect(lights(go + 999, go)).toBe("go");
+    expect(lights(go + 1000, go)).toBeNull();
+  });
+  test("touches : flèches, WASD (position physique), Espace ou Maj pour déraper, X, E ou Ctrl pour l'objet", () => {
+    expect(["ArrowUp", "KeyW", "ArrowDown", "KeyS", "ArrowLeft", "KeyA", "ArrowRight", "KeyD"].map(keyAction)).toEqual(["up", "up", "down", "down", "left", "left", "right", "right"]);
+    expect(["Space", "ShiftLeft", "ShiftRight"].map(keyAction)).toEqual(["drift", "drift", "drift"]);
+    expect(["KeyX", "KeyE", "ControlLeft", "ControlRight"].map(keyAction)).toEqual(["use", "use", "use", "use"]);
+    expect(keyAction("KeyQ")).toBeNull(); expect(keyAction("Enter")).toBeNull();
+  });
+  test("caméra du spectateur : le meneur encore en course ; tout le monde arrivé : le premier", () => {
+    const k = [snap("a", 0, 0, 0, { place: 1, fx: FX.DONE }), snap("b", 0, 0, 0, { place: 3 }), snap("c", 0, 0, 0, { place: 2 })];
+    expect(leaderToWatch(k)!.id).toBe("c");
+    expect(leaderToWatch(k.map((x) => ({ ...x, fx: FX.DONE })))!.id).toBe("a");
+    expect(leaderToWatch([])).toBeNull();
+  });
+  test("roulette d'objet : 1,5 s qui défile, puis l'objet reçu", () => {
+    const seen = new Set<string>();
+    for (let t = 0; t < ROULETTE_MS; t += 20) { const r = roulette("pie", 1000, 1000 + t); expect(r.done).toBe(false); seen.add(r.emoji); }
+    expect(seen.size).toBeGreaterThan(4);
+    expect(ROULETTE_MS).toBe(1500);
+    expect(roulette("pie", 1000, 1000 + ROULETTE_MS)).toEqual({ emoji: "🥧", done: true });
   });
 });

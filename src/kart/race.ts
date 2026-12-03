@@ -3,7 +3,7 @@
 // (testable avec une horloge simulée et `autoTick: false`).
 import type { ItemKind, KartEntry, KartId, KartPublic, KartSnap, PilotId, Player, Question, ServerMsg, Shot, TrackId } from "../shared";
 import { BOT_NAMES, BOT_STEP_MS, botWantsToUse, newBot, scheduleUse, stepBot, type Bot } from "./bots";
-import { applyHit, applyOwnItem, initShot, ITEMS, OWN_SHOT_GRACE_MS, rollItem, SHOT, SHOT_STEP_MS, stepShot, type ShotSim } from "./items";
+import { advanceShot, applyHit, applyOwnItem, ITEMS, liveShot, OWN_SHOT_GRACE_MS, rollItem, SHOT, type LiveShot } from "./items";
 import { FX, KARTS, kartFx, VMAX_ABS } from "./physics";
 import {
   advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, GRID, GRID_MAX, isFinished, kartLaps, progress, raceFraction, rankIds, startLap,
@@ -48,9 +48,6 @@ interface Racer {
   n: number;             // utilisations qui restent (3 pour le trio de piments)
   boxAt: Map<number, number>;   // boîte → heure où ce pilote l'a prise
 }
-
-/** Un tir en jeu (boulette, chou, sirop), simulé jusqu'à `t` = shot.at + k × SHOT_STEP_MS (heure serveur). */
-interface LiveShot { shot: Shot; sim: ShotSim; t: number }
 
 /**
  * Un coup sans projectile (moutarde, tourtière, sucre) : les karts visés (`null` : n'importe qui d'autre, pour le sucre)
@@ -454,21 +451,18 @@ export class KartRace {
 
   private addShot(s: Omit<Shot, "id">): void {
     const shot: Shot = { id: `s${++this.shotSeq}`, ...s };
-    this.shots.set(shot.id, { shot, sim: initShot(shot, this.g), t: shot.at });
+    this.shots.set(shot.id, liveShot(shot, this.g));
     this.o.publish({ t: "kev", ev: { k: "shot", shot } });
   }
 
   /**
-   * Fait avancer les tirs à pas fixe (SHOT_STEP_MS) jusqu'à `now` ; le reste attend le prochain tic, si bien que l'état
-   * ne dépend pas du rythme des tics (comme dans les navigateurs). Fin de vie → gone.
+   * Fait avancer les tirs à pas fixe jusqu'à `now` (advanceShot, comme dans les navigateurs) : l'état ne dépend pas
+   * du rythme des tics. Fin de vie → gone.
    */
   private stepShots(now: number): void {
     for (const [id, s] of this.shots) {
-      while (s.sim.alive && this.shots.has(id) && now - s.t >= SHOT_STEP_MS) {
-        stepShot(s.sim, s.shot, SHOT_STEP_MS / 1000, this.g, s.shot.target === undefined ? undefined : this.racers.get(s.shot.target));
-        s.t += SHOT_STEP_MS;
-        this.shotOnBots(s, now);   // retiré s'il touche : la condition de la boucle l'arrête, pas de deuxième gone
-      }
+      // Retiré s'il touche un bot : on s'arrête là, pas de deuxième gone.
+      advanceShot(s, now, this.g, (t) => this.racers.get(t), () => { this.shotOnBots(s, now); return !this.shots.has(id); });
       if (!s.sim.alive && this.shots.has(id)) this.removeShot(id);
     }
   }

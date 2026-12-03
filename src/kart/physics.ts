@@ -50,6 +50,17 @@ export function boost(k: KartPhys, now: number, ms: number, mul: number): void {
   }
 }
 
+/** Plaques turbo de la piste : à moins de `reach` m, turbo de `ms` ms à ×`mul`. Mêmes valeurs pour les humains et les bots. */
+export const PAD = { reach: 3, ms: 1000, mul: 1.4 } as const;
+
+/** Sur une plaque turbo (à moins de PAD.reach m) : le turbo est donné ou prolongé. Vrai si le kart est sur une plaque. */
+export function padBoost(k: KartPhys, g: TrackGeom, now: number): boolean {
+  for (const pad of g.pads) {
+    if (Math.hypot(pad.x - k.x, pad.y - k.y) < PAD.reach) { boost(k, now, PAD.ms, PAD.mul); return true; }
+  }
+  return false;
+}
+
 // Départ canon : première pression de l'accélérateur par rapport au feu vert (`goMs`).
 export function startBoost(firstPressMs: number | null, goMs: number): "rocket" | "spin" | "none" {
   if (firstPressMs === null) return "none";
