@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom, wallDist } from "./kart/track";
 import { FX, KARTS, kartFx, newKart, PAD, padBoost, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
 import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type KartRun, type LapState } from "./kart/rules";
-import { advanceShot, applyHit, applyOwnItem, liveShot, OWN_SHOT_GRACE_MS, SHOT, SHOT_STEP_MS, initShot, itemTier, rollItem, stepShot } from "./kart/items";
+import { advanceShot, applyHit, applyOwnItem, liveShot, OWN_SHOT_GRACE_MS, SHOT, SHOT_STEP_MS, initShot, itemTier, rollItem, stepShot, type LiveShot } from "./kart/items";
 import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
@@ -1048,6 +1048,21 @@ describe("la course côté serveur", () => {
     expect(k.race.selfState(bot)!.fx & FX.SPIN).toBe(0);
   });
 
+  test("le chou de Bruxelles chercheur d'un bot ne le touche jamais, même après le délai de grâce (sa boulette, si)", () => {
+    for (const kind of ["sprout", "meatball"] as const) {
+      const k = withBots(["a"]);
+      const bot = k.race.publicState().order[2]!, r = priv(k).racers.get(bot)!;
+      r.item = kind; r.n = 1;
+      priv(k).bots.get(bot)!.useAt = 0;
+      tickFor(k, 1000 / 30);
+      const live = [...(k.race as unknown as { shots: Map<string, LiveShot> }).shots.values()].find((s) => s.shot.owner === bot)!;
+      live.sim.age = OWN_SHOT_GRACE_MS + 1000; live.sim.x = r.x; live.sim.y = r.y; live.sim.a = r.a;   // revenu sur lui
+      const from = k.log.msgs.length;
+      tickFor(k, 1000 / 30);
+      expect(kevs(k, from).filter((e) => e.k === "hit" && e.to === bot)).toHaveLength(kind === "sprout" ? 0 : 1);
+    }
+  });
+
   test("un bot ramasse une boîte (rien en privé), puis s'en sert 2 à 6 s plus tard", () => {
     const k = withBots(["a"]);
     const since = new Map<string, number>(), used: number[] = [];   // bot → heure où il a reçu (ou fini de se servir)
@@ -1205,6 +1220,13 @@ describe("le client de course (fonctions pures)", () => {
     expect(shotHitsMe(mine, p, "a", none)).toBe(false);
     mine.sim.age = OWN_SHOT_GRACE_MS;
     expect(shotHitsMe(mine, p, "a", none)).toBe(true);
+  });
+  test("mon chou de Bruxelles chercheur ne me touche jamais, même après le délai de grâce (il vise un rival que je vois en retard)", () => {
+    const g = trackGeom("cafeteria"), p = pointAt(g, 50);
+    const mine = liveShot({ id: "s3", kind: "sprout", owner: "a", target: "b", x: p.x, y: p.y, a: p.a, at: 0 }, g);
+    mine.sim.age = OWN_SHOT_GRACE_MS + 2000;
+    expect(shotHitsMe(mine, p, "a", new Set())).toBe(false);
+    expect(shotHitsMe(mine, p, "b", new Set())).toBe(true);
   });
   test("bousculé par un kart au sucre à moins de 2 m (une fois par kart, jamais par soi-même)", () => {
     const me = { x: 0, y: 0 };

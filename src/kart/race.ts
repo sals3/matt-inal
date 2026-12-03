@@ -3,7 +3,7 @@
 // (testable avec une horloge simulée et `autoTick: false`).
 import type { ItemKind, KartEntry, KartId, KartPublic, KartSnap, PilotId, Player, Question, ServerMsg, Shot, TrackId } from "../shared";
 import { BOT_NAMES, BOT_STEP_MS, botWantsToUse, newBot, scheduleUse, stepBot, type Bot } from "./bots";
-import { advanceShot, applyHit, applyOwnItem, ITEMS, liveShot, OWN_SHOT_GRACE_MS, rollItem, SHOT, type LiveShot } from "./items";
+import { advanceShot, applyHit, applyOwnItem, ITEMS, liveShot, rollItem, SHOT, sparesOwner, type LiveShot } from "./items";
 import { FX, KARTS, kartFx, VMAX_ABS } from "./physics";
 import {
   advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, GRID, GRID_MAX, isFinished, kartLaps, progress, raceFraction, rankIds, startLap,
@@ -468,13 +468,13 @@ export class KartRace {
   }
 
   /**
-   * Un tir qui touche un bot (même rayon que dans les navigateurs, sauf son lanceur pendant le délai de grâce) est toujours
+   * Un tir qui touche un bot (même rayon que dans les navigateurs, sauf son lanceur : sparesOwner) est toujours
    * consommé ; il ne compte que si le coup porte (ni étoile ni bouclier).
    */
   private shotOnBots(s: LiveShot, now: number): void {
     for (const r of this.racers.values()) {
       if (!r.bot || r.finishedAt !== undefined) continue;
-      if (s.shot.owner === r.id && s.sim.age < OWN_SHOT_GRACE_MS) continue;
+      if (sparesOwner(s, r.id)) continue;
       if (Math.hypot(s.sim.x - r.x, s.sim.y - r.y) > SHOT.hitRadius) continue;
       if (this.hitBot(r, s.shot.kind, now)) { this.removeShot(s.shot.id, r.id); this.strike(s.shot.owner, r.id, s.shot.kind); }
       else this.removeShot(s.shot.id);

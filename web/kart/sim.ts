@@ -2,7 +2,7 @@
 // interpolation, coups reçus que détecte le navigateur de la victime, tours et place à l'affichage, feux,
 // touches, roulette d'objet. client.ts s'en sert à chaque image.
 import type { ItemKind, KartSnap } from "../../src/shared";
-import { ITEMS, OWN_SHOT_GRACE_MS, SHOT, type LiveShot } from "../../src/kart/items";
+import { ITEMS, SHOT, sparesOwner, type LiveShot } from "../../src/kart/items";
 import { FX, type Input } from "../../src/kart/physics";
 import { advanceLap, COUNTDOWN_MS, startLap, type LapState } from "../../src/kart/rules";
 import type { TrackGeom } from "../../src/kart/track";
@@ -68,12 +68,12 @@ export function interpolate(buf: readonly Snapshot[], t: number): Map<string, Se
 }
 
 /**
- * Un tir me touche-t-il? À moins de SHOT.hitRadius ; mes propres tirs m'épargnent pendant OWN_SHOT_GRACE_MS ; un tir
- * déjà paré (bouclier, étoile) passe à travers mon kart.
+ * Un tir me touche-t-il? À moins de SHOT.hitRadius ; mes propres tirs m'épargnent (sparesOwner : un temps, ou toujours
+ * pour le chou de Bruxelles chercheur) ; un tir déjà paré (bouclier, étoile) passe à travers mon kart.
  */
 export function shotHitsMe(live: LiveShot, me: { x: number; y: number }, myId: string, ignored: ReadonlySet<string>): boolean {
   if (ignored.has(live.shot.id)) return false;
-  if (live.shot.owner === myId && live.sim.age < OWN_SHOT_GRACE_MS) return false;
+  if (sparesOwner(live, myId)) return false;
   return Math.hypot(live.sim.x - me.x, live.sim.y - me.y) < SHOT.hitRadius;
 }
 

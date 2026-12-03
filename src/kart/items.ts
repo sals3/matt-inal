@@ -115,6 +115,14 @@ export function advanceShot(live: LiveShot, now: number, g: TrackGeom, targetOf:
 /** Un tir ne touche jamais son propre lanceur pendant ce délai (il part de son nez) : serveur et navigateurs. */
 export const OWN_SHOT_GRACE_MS = 600;
 
+/**
+ * Ce tir épargne-t-il ce kart parce que c'est le sien? Pendant OWN_SHOT_GRACE_MS ; le chou de Bruxelles chercheur,
+ * toujours : il fonce sur un rival que le lanceur voit en retard, donc parfois juste derrière lui (et revient sur lui).
+ */
+export function sparesOwner(live: LiveShot, id: string): boolean {
+  return live.shot.owner === id && (live.shot.kind === "sprout" || live.sim.age < OWN_SHOT_GRACE_MS);
+}
+
 /** L'effet local d'un objet qu'on utilise : piment (et trio, un à la fois), laitue, sucre. Le reste est un tir ou une attaque. */
 export function applyOwnItem(k: KartPhys, item: ItemKind, now: number): void {
   if (item === "chili" || item === "chili3") boost(k, now, 1500, 1.4);
