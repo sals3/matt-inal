@@ -4,7 +4,7 @@
 // Usage : ADMIN_PIN=… TEAM_CODE=MATIN bun scripts/smoke.ts   (base de données vierge recommandée)
 import type { Performance, Player, PowerInventory, PublicState, Question, Season, ServerMsg, Submission, WeekDistribution, WeekTrophies } from "../src/shared";
 import { addDays, dayStr } from "../src/shared";
-import { pointAt, project, trackGeom } from "../src/kart/track";
+import { gridSlot, pointAt, project, trackGeom } from "../src/kart/track";
 
 const BASE = process.env.BASE ?? "http://localhost:3000";
 const PIN = process.env.ADMIN_PIN ?? "1234";
@@ -367,12 +367,15 @@ assert(s.kart!.track === "cafeteria" && s.kart!.laps === 1, "🌭 grand prix : l
 const geom = trackGeom("cafeteria");
 const far = pointAt(geom, geom.len / 2);
 julie.send({ t: "kpos", qid: kq, x: far.x, y: far.y, a: far.a, v: 30, fx: 0 });
-await Bun.sleep(300);
-assert(!julie.karts.some((m) => m.k.some((k) => k.id === julie.id && Math.hypot(k.x - far.x, k.y - far.y) < 50)), "avant le feu vert, une position lointaine est ignorée");
 const picks: [typeof julie, "taco" | "poutine" | "sushi", "toaster" | "chariot" | "lunch"][] = [[julie, "taco", "toaster"], [kevin, "poutine", "chariot"], [emilie, "sushi", "lunch"]];
 for (const [b, pilot, kart] of picks) b.send({ t: "kpick", qid: kq, pilot, kart, ready: true });
 s = await host.until((x) => !!x.kart && x.kart.go < go0 && Object.values(x.kart.entries).filter((e) => e.ready && !e.bot).length === 3);
+julie.send({ t: "kpos", qid: kq, x: far.x, y: far.y, a: far.a, v: 30, fx: 0 }); // encore avant le feu vert, grille déjà fixée
 await Bun.sleep(Math.max(0, s.kart!.go - Date.now()) + 150);
+const first = julie.karts.find((m) => m.k.some((k) => k.id === julie.id))?.k.find((k) => k.id === julie.id);
+const slot = gridSlot(geom, s.kart!.order.indexOf(julie.id));
+assert(first && Math.hypot(first.x - slot.x, first.y - slot.y) < 5 && Math.hypot(first.x - far.x, first.y - far.y) > 100,
+  "avant le feu vert, une position lointaine est ignorée : Julie reste sur sa case de grille");
 assert(s.kart!.go - go0 < 0 && s.kart!.order.length > 3, `tout le monde est prêt : le feu vert avance (${s.kart!.order.length} karts sur la grille, bots compris)`);
 // Julie part de sa case de grille (derrière la ligne) : on déroule s de −len à len × tours.
 const g0 = julie.karts.at(-1)?.k.find((k) => k.id === julie.id);
