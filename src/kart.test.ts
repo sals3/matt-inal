@@ -7,10 +7,10 @@ import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
 import { isKartArt } from "./kart/art";
-import { driveInput, endCountdown, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, NEAR_FADE, NEAR_GONE, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
+import { driveInput, endCountdown, gameKey, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, NEAR_FADE, NEAR_GONE, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
 import { createEngine } from "../web/kart/audio";
 import { RaceClient, raceClientFor, type Hud } from "../web/kart/client";
-import { wsSend } from "../web/lib";
+import { showsToast, wsSend } from "../web/lib";
 import type { ClientMsg, ItemKind, KartEvent, KartId, KartSnap, Player, PublicState, QData, Question, ServerMsg, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
@@ -885,7 +885,7 @@ describe("la course côté serveur", () => {
     expect(k.log.msgs.slice(n0)).toEqual([
       { t: "kev", ev: { k: "gone", id: shot.id, hit: "b" } },
       { t: "kev", ev: { k: "hit", by: "a", to: "b", item: "meatball" } },
-      { t: "toast", msg: "🧆 A a eu B!" },
+      { t: "toast", msg: "🧆 A a eu B!", quiet: ["a", "b"] },   // leur HUD le dit déjà : pas de toast chez eux
     ]);
     k.race.hit("b", { item: "meatball", shot: shot.id });   // un même tir ne compte qu'une fois
     k.race.hit("a", { item: "meatball", shot: shot.id });
@@ -897,7 +897,7 @@ describe("la course côté serveur", () => {
     give(k, "a", 2, "meatball");
     expect(k.race.use("a", false)).toBeNull();
     k.race.hit("a", { item: "meatball", shot: shotOf(kevs(k).at(-1)).id });
-    expect(k.log.msgs.at(-1)).toEqual({ t: "toast", msg: "🧆 A a eu… A!" });
+    expect(k.log.msgs.at(-1)).toEqual({ t: "toast", msg: "🧆 A a eu… A!", quiet: ["a"] });
   });
 
   test("tirs simulés au tic : sirop 3 m derrière, boulette vers l'arrière, gone en fin de vie, renvoyés à la reconnexion", () => {
@@ -980,7 +980,7 @@ describe("la course côté serveur", () => {
     k.race.hit("a", { item: "mustard", by: "personne" });
     expect(k.log.msgs.slice(from)).toEqual([
       { t: "kev", ev: { k: "hit", by: "b", to: "c", item: "mustard" } },
-      { t: "toast", msg: "🌭 B a eu C!" },
+      { t: "toast", msg: "🌭 B a eu C!", quiet: ["b", "c"] },
     ]);
     give(k, "b", 2, "sprout");
     from = k.log.msgs.length;
@@ -1029,7 +1029,7 @@ describe("la course côté serveur", () => {
     k.race.hit("a", { item: "pie", by: "b" });
     expect(k.log.msgs.slice(from)).toEqual([
       { t: "kev", ev: { k: "hit", by: "b", to: "a", item: "pie" } },
-      { t: "toast", msg: "🥧 B a eu A!" },
+      { t: "toast", msg: "🥧 B a eu A!", quiet: ["b", "a"] },
     ]);
     expect(k.race.box("b", 3)).toBeNull();               // posée : la tourtière est de nouveau possible
     expect(k.log.priv.at(-1)!.m).toEqual({ t: "kitem", item: "pie" });
@@ -1058,7 +1058,7 @@ describe("la course côté serveur", () => {
     k.race.hit("b", { item: "sugar", by: "a" });         // a n'a pas de sucre
     expect(k.log.msgs.slice(from)).toEqual([
       { t: "kev", ev: { k: "hit", by: "b", to: "a", item: "sugar" } },
-      { t: "toast", msg: "🍬 B a eu A!" },
+      { t: "toast", msg: "🍬 B a eu A!", quiet: ["b", "a"] },
     ]);
   });
   /* ----- Bots ----- */
@@ -1108,7 +1108,7 @@ describe("la course côté serveur", () => {
     const bot = hit.hit!;
     expect(k.race.publicState().entries[bot]!.bot).toBeString();
     expect(kevs(k, from)).toContainEqual({ k: "hit", by: "a", to: bot, item: "meatball" });
-    expect(k.log.msgs).toContainEqual({ t: "toast", msg: `🧆 A a eu ${BOT_NAMES[k.race.publicState().entries[bot]!.pilot]}!` });
+    expect(k.log.msgs).toContainEqual({ t: "toast", msg: `🧆 A a eu ${BOT_NAMES[k.race.publicState().entries[bot]!.pilot]}!`, quiet: ["a"] });
     expect(k.race.selfState(bot)!.fx & FX.SPIN).toBe(FX.SPIN);
     expect(kevs(k, from).filter((e) => e.k === "gone")).toHaveLength(1);
     tickFor(k, 1000);
@@ -1230,6 +1230,7 @@ describe("la course côté serveur", () => {
     from = k.log.msgs.length;
     tickFor(k, 1000 / 30);
     expect(hits(from, victim)).toEqual([{ k: "hit", by: other, to: victim, item: "sugar" }]);
+    expect(k.log.msgs.slice(from).some((m) => m.t === "toast")).toBe(false);   // entre bots : le fil de Matt suffit, pas de toast
     expect(hits(from, other)).toHaveLength(0);
     expect(k.race.selfState(other)!.fx & FX.SPIN).toBe(0);
   });
@@ -1488,6 +1489,22 @@ describe("le client de course (fonctions pures)", () => {
     expect(["KeyX", "KeyE", "ControlLeft", "ControlRight"].map(keyAction)).toEqual(["use", "use", "use", "use"]);
     expect(keyAction("KeyQ")).toBeNull(); expect(keyAction("Enter")).toBeNull();
   });
+  test("raccourcis du navigateur : avec Cmd, Alt, ou Ctrl + une autre touche, la touche passe au navigateur ; Ctrl seul reste l'objet", () => {
+    const ev = (code: string, mods: Partial<Record<"metaKey" | "altKey" | "ctrlKey", boolean>> = {}, type = "keydown") => ({ type, code, metaKey: false, altKey: false, ctrlKey: false, ...mods });
+    expect(gameKey(ev("ArrowUp"))).toBe("up");
+    expect(gameKey(ev("KeyX"))).toBe("use");
+    expect(gameKey(ev("KeyW", { ctrlKey: true }))).toBeNull();       // Ctrl+W : fermer l'onglet
+    expect(gameKey(ev("KeyR", { ctrlKey: true }))).toBeNull();
+    expect(gameKey(ev("KeyD", { metaKey: true }))).toBeNull();       // Cmd+D
+    expect(gameKey(ev("ArrowLeft", { altKey: true }))).toBeNull();   // Alt+← : page précédente
+    expect(gameKey(ev("Space", { metaKey: true }))).toBeNull();
+    expect(gameKey(ev("ControlLeft", { ctrlKey: true }))).toBe("use");
+    expect(gameKey(ev("ControlRight", { ctrlKey: true }))).toBe("use");
+    expect(gameKey(ev("KeyQ"))).toBeNull();
+    // Relâcher une touche compte toujours (sinon ↑ resterait enfoncée si on la lâche en tenant Ctrl).
+    expect(gameKey(ev("ArrowUp", { ctrlKey: true }, "keyup"))).toBe("up");
+    expect(gameKey(ev("KeyA", { metaKey: true }, "keyup"))).toBe("left");
+  });
   test("caméra du spectateur : le meneur encore en course ; tout le monde arrivé : le premier", () => {
     const k = [snap("a", 0, 0, 0, { place: 1, fx: FX.DONE }), snap("b", 0, 0, 0, { place: 3 }), snap("c", 0, 0, 0, { place: 2 })];
     expect(leaderToWatch(k)!.id).toBe("c");
@@ -1595,6 +1612,24 @@ describe("le client de course : décor, tactile, moteur, envois", () => {
     expect(closest).toBeLessThan(BUMP.r);
   });
 
+  test("à l'arrivée, mon kart roule sur son erre jusqu'à l'arrêt (pas figé sur la ligne), sans plus envoyer de position", () => {
+    const sent: ClientMsg[] = [];
+    const c = new RaceClient({ q, me, offset: { current: 0 }, send: (m) => sent.push(m) });
+    c.setTouch(true);
+    c.update(state, false);
+    run(c, GO - 2500, GO + 2000);
+    const k = kartOf(c).kart!, v0 = k.v, p0 = { x: k.x, y: k.y }, kpos = () => sent.filter((m) => m.t === "kpos").length;
+    expect(v0).toBeGreaterThan(15);
+    c.message({ t: "kev", ev: { k: "finish", id: "me", place: 1 } });
+    const n = kpos();
+    run(c, GO + 2000 + 1000 / 60, GO + 2500);
+    expect(Math.hypot(k.x - p0.x, k.y - p0.y)).toBeGreaterThan(3);   // il avance encore
+    expect(k.v).toBeLessThan(v0); expect(k.v).toBeGreaterThan(0);
+    run(c, GO + 2500, GO + 5500);
+    expect(k.v).toBe(0);                                               // arrêté pendant le « 🏁 1er! »
+    expect(kpos()).toBe(n);                                            // plus rien n'est envoyé après l'arrivée
+  });
+
   test("au clavier, sans toucher l'accélérateur, le kart reste sur la grille", () => {
     const c = new RaceClient({ q, me, offset: { current: 0 }, send: () => true });
     c.update(state, false);
@@ -1651,6 +1686,15 @@ describe("le client de course : décor, tactile, moteur, envois", () => {
     expect(live()).toBe(0);
     e.stop();
     expect(a.oscs().length).toBe(6);
+  });
+
+  test("toasts du Grand Prix : un coup qui me concerne ne s'affiche pas chez moi (mon HUD le dit) ; ailleurs et chez Matt, oui", () => {
+    const m: Extract<ServerMsg, { t: "toast" }> = { t: "toast", msg: "🧆 A a eu B!", quiet: ["a", "b"] };
+    expect(showsToast(m, "a")).toBe(false);
+    expect(showsToast(m, "b")).toBe(false);
+    expect(showsToast(m, "c")).toBe(true);
+    expect(showsToast(m, undefined)).toBe(true);         // l'écran de Matt
+    expect(showsToast({ t: "toast", msg: "🏁 A gagne le Grand Prix!" }, "a")).toBe(true);
   });
 
   test("wsSend : socket fermé, rien ne part et pas de toast ; ouvert, le message part en JSON", () => {

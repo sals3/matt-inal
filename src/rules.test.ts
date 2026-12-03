@@ -109,5 +109,11 @@ test("kart : piste, tours et chrono nettoyés", () => {
   expect(q.timeLimit).toBe(240);
   expect(q.data).toEqual({ track: "cafeteria", laps: 4, bots: false });
   expect(cleanQuestion({ id: "k2", type: "kart", timeLimit: 30, data: { track: "cabane", laps: 0 } }, opts)!.data).toEqual({ track: "cabane", laps: 1, bots: true });
+  // Plancher de 120 s pour le Grand Prix (le minimum de l'éditeur) : une course ne tient pas en 30 s.
+  expect(cleanQuestion({ id: "k3", type: "kart", timeLimit: 30, data: {} }, opts)!.timeLimit).toBe(120);
+  expect(cleanQuestion({ id: "k4", type: "kart", timeLimit: 5, data: {} }, opts)!.timeLimit).toBe(120);
+  expect(cleanQuestion({ id: "k5", type: "kart", data: {} }, opts)!.timeLimit).toBe(120);
+  expect(cleanQuestion({ id: "k6", type: "kart", timeLimit: 150, data: {} }, opts)!.timeLimit).toBe(150);
+  expect(cleanQuestion({ id: "m2", type: "mc", timeLimit: 5, data: {} }, opts)!.timeLimit).toBe(5);
   expect(cleanQuestion({ id: "m", type: "mc", timeLimit: 999, data: {} }, opts)!.timeLimit).toBe(120);
 });

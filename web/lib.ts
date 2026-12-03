@@ -64,6 +64,9 @@ export type TapFn = (t: { hit: number | null; x: number; y: number; stunMs?: num
 /** 🏎️ Messages de course : instantanés des karts, événements (tirs, coups, arrivées) et objet en main. */
 export type KartMsg = Extract<ServerMsg, { t: "karts" | "kev" | "kitem" }>;
 export type KartFn = (m: KartMsg) => void;
+/** Un toast du serveur s'affiche-t-il chez moi? Pas s'il me concerne et que mon écran le dit déjà (`quiet`) ; chez Matt, toujours. */
+export const showsToast = (m: Extract<ServerMsg, { t: "toast" }>, me: string | undefined): boolean => !me || !m.quiet?.includes(me);
+
 /** Envoie si le socket est ouvert, sinon rien (sans toast) : vrai si c'est parti. */
 export function wsSend(ws: WebSocket | null, m: ClientMsg): boolean {
   if (ws?.readyState !== WebSocket.OPEN) return false;
@@ -71,8 +74,11 @@ export function wsSend(ws: WebSocket | null, m: ClientMsg): boolean {
   return true;
 }
 
-export function useGame(role: "player" | "host") {
+/** `meId` (joueur) : les toasts qui le concernent et que son écran dit déjà (`quiet`) ne s'affichent pas chez lui. */
+export function useGame(role: "player" | "host", meId?: string) {
   const [state, setState] = useState<PublicState | null>(null);
+  const me = useRef(meId);
+  me.current = meId;
   const [connected, setConnected] = useState(false);
   const offset = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
@@ -100,7 +106,8 @@ export function useGame(role: "player" | "host") {
           if (m.s.phase !== "question") kartMissed.current = [];
           setState(m.s);
         }
-        else if (m.t === "toast" || m.t === "error") toast(m.msg);
+        else if (m.t === "toast") { if (showsToast(m, me.current)) toast(m.msg); }
+        else if (m.t === "error") toast(m.msg);
         else if (m.t === "react") reactSubs.current.forEach((f) => f(m));
         else if (m.t === "stickers") void refreshStickers();
         else if (m.t === "power") powerSubs.current.forEach((f) => f(m));

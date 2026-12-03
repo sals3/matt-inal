@@ -588,11 +588,16 @@ export class KartRace {
     this.o.publish({ t: "kev", ev: hit === undefined ? { k: "gone", id } : { k: "gone", id, hit } });
   }
 
-  /** Annonce un coup et le raconte dans le fil : « 🥬 Kevin a eu Julie! ». */
+  /**
+   * Annonce un coup (le fil de Matt le raconte) et le toaste : « 🥬 Kevin a eu Julie! ». Entre deux bots, pas de toast
+   * (le fil suffit) ; chez les humains concernés non plus (`quiet` : leur HUD dit déjà « X t'a eu! » ou « T'as eu X! »).
+   */
   private strike(by: string, to: string, item: ItemKind): void {
     const e = ITEMS[item].emoji;
     this.o.publish({ t: "kev", ev: { k: "hit", by, to, item } });
-    this.o.publish({ t: "toast", msg: by === to ? `${e} ${this.nameOf(to)} a eu… ${this.nameOf(to)}!` : `${e} ${this.nameOf(by)} a eu ${this.nameOf(to)}!` });
+    const quiet = [...new Set([by, to])].filter((id) => !this.entries.get(id)?.bot);
+    if (!quiet.length) return;
+    this.o.publish({ t: "toast", msg: by === to ? `${e} ${this.nameOf(to)} a eu… ${this.nameOf(to)}!` : `${e} ${this.nameOf(by)} a eu ${this.nameOf(to)}!`, quiet });
   }
 
   private nameOf(id: string): string {

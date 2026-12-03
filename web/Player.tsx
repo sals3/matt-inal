@@ -86,7 +86,7 @@ export function ProfileForm({ me, onDone, onCancel }: { me?: Player; onDone: (p:
 }
 
 function PlayerGame({ me, setMe }: { me: Player; setMe: (p: Player) => void }) {
-  const g = useGame("player");
+  const g = useGame("player", me.id);
   const s = g.state;
   const [editing, setEditing] = useState(false);
   const [proposing, setProposing] = useState(false);

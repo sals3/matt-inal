@@ -341,7 +341,8 @@ export type ClientMsg =
 
 export type ServerMsg =
   | { t: "state"; s: PublicState }
-  | { t: "toast"; msg: string }
+  /** `quiet` : joueurs chez qui ce toast ne s'affiche pas (leur écran le dit déjà, ex. un coup du Grand Prix qui les concerne). */
+  | { t: "toast"; msg: string; quiet?: string[] }
   | { t: "power"; kind: PowerKind; removed?: number[] }
   /** Réponse privée au demandeur d'un coup de main : la réponse de l'aidant (ou en attente). */
   | { t: "help"; helper: string; answered: boolean; pick?: unknown }

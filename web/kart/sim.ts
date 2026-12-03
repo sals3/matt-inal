@@ -131,6 +131,16 @@ const KEYS: Record<string, keyof Input | "use"> = {
 /** Ce que fait une touche du jeu (null : pas une touche du jeu). */
 export const keyAction = (code: string): keyof Input | "use" | null => (Object.hasOwn(KEYS, code) ? KEYS[code]! : null);
 
+/**
+ * La touche du jeu d'un événement clavier, ou null s'il revient au navigateur : avec Cmd ou Alt, ou avec Ctrl sur une
+ * autre touche que Ctrl (Ctrl seul est une touche d'objet), c'est un raccourci (Ctrl+W, Cmd+R, Alt+←…). Relâcher une
+ * touche du jeu compte toujours : ↑ lâchée en tenant Ctrl ne reste pas enfoncée.
+ */
+export function gameKey(e: { type: string; code: string; metaKey: boolean; altKey: boolean; ctrlKey: boolean }): keyof Input | "use" | null {
+  const shortcut = e.metaKey || e.altKey || (e.ctrlKey && !e.code.startsWith("Control"));
+  return shortcut && e.type !== "keyup" ? null : keyAction(e.code);
+}
+
 /** Le kart que regarde le spectateur : le mieux placé encore en course ; si tout le monde est arrivé, le premier. */
 export function leaderToWatch(karts: Iterable<KartSnap>): KartSnap | null {
   let best: KartSnap | null = null, first: KartSnap | null = null;

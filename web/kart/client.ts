@@ -13,7 +13,7 @@ import { prebuildBackdrop } from "./backdrop";
 import { chaseCam } from "./camera";
 import { buildFloor, drawSprites, drawWorld, type Floor, type SpriteDraw } from "./render";
 import {
-  driveInput, endCountdown, INTERP_MS, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, pushSnap, resumeLap, roulette,
+  driveInput, endCountdown, gameKey, INTERP_MS, interpolate, lapShown, leaderToWatch, lights, nearFade, pushSnap, resumeLap, roulette,
   shotHitsMe, sugarBump, type Seen, type Snapshot,
 } from "./sim";
 import { drawBox, drawDecor, drawRacer, drawShot, PILOTS } from "./sprites";
@@ -33,6 +33,8 @@ const PIE_HIGH = 26;           // m : la tourtière tombe de là
 const HOP_MS = 260, HOP_M = 0.35;
 const LAP_TRUST_MS = 1500;     // au-delà, le tour du serveur l'emporte sur le compte local
 const ROCKET = { ms: 1200, mul: 1.4 }, STALL_MS = 800;
+const FINISH_BRAKE = 6;        // m/s² en plus de la traînée : après la ligne, le kart s'arrête en 2 à 3 s
+const NO_INPUT: Input = { up: false, down: false, left: false, right: false, drift: false };
 
 export type TouchAction = "left" | "right" | "drift" | "use";
 export type Lights = ReturnType<typeof lights>;
@@ -264,7 +266,7 @@ export class RaceClient {
   private onKey = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
     if (el && (el.isContentEditable || el.matches?.("input, textarea, select"))) return;
-    const a = keyAction(e.code);
+    const a = gameKey(e);
     if (!a) return;
     e.preventDefault();
     const down = e.type === "keydown";
@@ -327,6 +329,7 @@ export class RaceClient {
     if (k && !this.started && now >= kp.go) this.launch(kp.go);
     const driving = this.driving(now);
     if (driving) this.drive(now, dt, k!);
+    else if (k && this.started) this.coast(dt, now, k);
     this.stepShots(now, driving);
     this.landPies(now, driving);
     if (driving) {
@@ -408,6 +411,14 @@ export class RaceClient {
     // Mauvais sens : de dos à la piste depuis plus d'une seconde.
     const back = Math.abs(wrap(k.a - pointAt(this.g, k.s).a)) > 2.2 && Math.abs(k.v) > 3;
     this.wrongSince = back ? this.wrongSince || now : 0;
+  }
+
+  /** Arrivé (ou chrono écoulé) : le kart roule sur son erre jusqu'à l'arrêt, sans touches ni envois au serveur. */
+  private coast(dt: number, now: number, k: KartPhys): void {
+    if (k.v === 0) return;
+    const n = Math.max(1, Math.ceil(dt / STEP));
+    for (let i = 0; i < n; i++) stepKart(k, NO_INPUT, dt / n, now, this.g, this.kartId);
+    k.v = k.v > 0 ? Math.max(0, k.v - FINISH_BRAKE * dt) : Math.min(0, k.v + FINISH_BRAKE * dt);
   }
 
   /** Utilise l'objet en main (vers l'arrière si ↓ est tenue) : l'effet local tout de suite, le reste par le serveur. */

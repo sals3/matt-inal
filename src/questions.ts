@@ -48,7 +48,8 @@ export function cleanQuestion(raw: any, opts: { isPlayer: (id: string) => boolea
     prompt: clean(raw.prompt, 300),
     emoji: clean(raw.emoji, 24),
     imageId: raw.imageId ? clean(raw.imageId, 32) : null,
-    timeLimit: Math.min(raw.type === "kart" ? 240 : 120, Math.max(5, Math.trunc(num(raw.timeLimit, 20)))),
+    // Grand Prix : de 120 s (le minimum de l'éditeur ; une course ne tient pas en moins) à 240 s.
+    timeLimit: Math.min(raw.type === "kart" ? 240 : 120, Math.max(raw.type === "kart" ? 120 : 5, Math.trunc(num(raw.timeLimit, 20)))),
     speedBonus: raw.speedBonus !== false,
     doublePoints: !!raw.doublePoints,
     data,
