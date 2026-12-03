@@ -61,8 +61,24 @@ export type ReactFn = (r: ReactEvent) => void;
 export type PowerFn = (p: { kind: PowerKind; removed?: number[] }) => void;
 export type HelpFn = (h: { helper: string; answered: boolean; pick?: unknown }) => void;
 export type TapFn = (t: { hit: number | null; x: number; y: number; stunMs?: number }) => void;
-export function useGame(role: "player" | "host") {
+/** 🏎️ Messages de course : instantanés des karts, événements (tirs, coups, arrivées) et objet en main. */
+export type KartMsg = Extract<ServerMsg, { t: "karts" | "kev" | "kitem" }>;
+export type KartFn = (m: KartMsg) => void;
+/** Un toast du serveur s'affiche-t-il chez moi? Pas s'il me concerne et que mon écran le dit déjà (`quiet`) ; chez Matt, toujours. */
+export const showsToast = (m: Extract<ServerMsg, { t: "toast" }>, me: string | undefined): boolean => !me || !m.quiet?.includes(me);
+
+/** Envoie si le socket est ouvert, sinon rien (sans toast) : vrai si c'est parti. */
+export function wsSend(ws: WebSocket | null, m: ClientMsg): boolean {
+  if (ws?.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(m));
+  return true;
+}
+
+/** `meId` (joueur) : les toasts qui le concernent et que son écran dit déjà (`quiet`) ne s'affichent pas chez lui. */
+export function useGame(role: "player" | "host", meId?: string) {
   const [state, setState] = useState<PublicState | null>(null);
+  const me = useRef(meId);
+  me.current = meId;
   const [connected, setConnected] = useState(false);
   const offset = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
@@ -70,6 +86,9 @@ export function useGame(role: "player" | "host") {
   const powerSubs = useRef(new Set<PowerFn>());
   const helpSubs = useRef(new Set<HelpFn>());
   const tapSubs = useRef(new Set<TapFn>());
+  const kartSubs = useRef(new Set<KartFn>());
+  // Objet en main et tirs en jeu envoyés à l'ouverture du socket, avant que l'écran de course s'abonne : rejoués au premier abonné.
+  const kartMissed = useRef<KartMsg[]>([]);
 
   useEffect(() => {
     let stopped = false;
@@ -79,16 +98,25 @@ export function useGame(role: "player" | "host") {
       const qs = new URLSearchParams(role === "host" ? { admin: auth.admin } : { token: auth.token });
       const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?${qs}`);
       wsRef.current = ws;
-      ws.onopen = () => { setConnected(true); delay = 800; };
+      ws.onopen = () => { setConnected(true); delay = 800; kartMissed.current = []; };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data) as ServerMsg;
-        if (m.t === "state") { offset.current = m.s.serverNow - Date.now(); setState(m.s); }
-        else if (m.t === "toast" || m.t === "error") toast(m.msg);
+        if (m.t === "state") {
+          offset.current = m.s.serverNow - Date.now();
+          if (m.s.phase !== "question") kartMissed.current = [];
+          setState(m.s);
+        }
+        else if (m.t === "toast") { if (showsToast(m, me.current)) toast(m.msg); }
+        else if (m.t === "error") toast(m.msg);
         else if (m.t === "react") reactSubs.current.forEach((f) => f(m));
         else if (m.t === "stickers") void refreshStickers();
         else if (m.t === "power") powerSubs.current.forEach((f) => f(m));
         else if (m.t === "help") helpSubs.current.forEach((f) => f(m));
         else if (m.t === "tap") tapSubs.current.forEach((f) => f(m));
+        else if (m.t === "karts" || m.t === "kev" || m.t === "kitem") {
+          if (kartSubs.current.size) kartSubs.current.forEach((f) => f(m));
+          else if (m.t !== "karts") kartMissed.current = [...kartMissed.current.slice(-199), m];
+        }
       };
       ws.onclose = () => {
         setConnected(false);
@@ -100,15 +128,22 @@ export function useGame(role: "player" | "host") {
   }, [role]);
 
   const send = useCallback((m: ClientMsg) => {
-    const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
-    else toast("Connexion perdue. On se reconnecte…");
+    if (!wsSend(wsRef.current, m)) toast("Connexion perdue. On se reconnecte…");
   }, []);
+  /** Pour les messages fréquents (positions et coups du Grand Prix) : hors ligne, rien ne part et pas de toast. */
+  const trySend = useCallback((m: ClientMsg) => wsSend(wsRef.current, m), []);
   const onReact = useCallback((f: ReactFn) => { reactSubs.current.add(f); return () => { reactSubs.current.delete(f); }; }, []);
   const onPower = useCallback((f: PowerFn) => { powerSubs.current.add(f); return () => { powerSubs.current.delete(f); }; }, []);
   const onHelp = useCallback((f: HelpFn) => { helpSubs.current.add(f); return () => { helpSubs.current.delete(f); }; }, []);
   const onTap = useCallback((f: TapFn) => { tapSubs.current.add(f); return () => { tapSubs.current.delete(f); }; }, []);
-  return { state, connected, send, offset, onReact, onPower, onHelp, onTap };
+  const onKart = useCallback((f: KartFn) => {
+    kartSubs.current.add(f);
+    const missed = kartMissed.current;
+    kartMissed.current = [];
+    missed.forEach(f);
+    return () => { kartSubs.current.delete(f); };
+  }, []);
+  return { state, connected, send, trySend, offset, onReact, onPower, onHelp, onTap, onKart };
 }
 
 export function useNow(intervalMs = 100) {
@@ -216,6 +251,14 @@ export function useAwayWatch(active: boolean, onAway: () => void) {
 let AC: AudioContext | null = null;
 let soundOn = ls.get("mi.sound") !== "off";
 export const isSoundOn = () => soundOn;
+/** Le contexte audio partagé (sons et moteur du Grand Prix), créé au premier besoin. Null si le navigateur n'en a pas. */
+export function audioContext(): AudioContext | null {
+  try {
+    AC ??= new AudioContext();
+    if (AC.state === "suspended") void AC.resume();
+    return AC;
+  } catch { return null; }
+}
 export const setSound = (on: boolean) => { soundOn = on; ls.set("mi.sound", on ? "" : "off"); };
 type Note = [freq: number, start: number, dur: number, type?: OscillatorType, gain?: number];
 const SFX: Record<string, Note[]> = {
@@ -226,17 +269,21 @@ const SFX: Record<string, Note[]> = {
   bad: [[311, 0, 0.2, "sawtooth", 0.035], [233, 0.16, 0.35, "sawtooth", 0.035]],
   tick: [[1200, 0, 0.035, "square", 0.02]],
   fanfare: [[523, 0, 0.14], [659, 0.13, 0.14], [784, 0.26, 0.14], [1047, 0.39, 0.5]],
+  // 🏎️ Grand Prix : turbo qui monte, coup reçu, objet sorti de la roulette.
+  boost: [[220, 0, 0.09, "sawtooth", 0.035], [330, 0.05, 0.09, "sawtooth", 0.035], [494, 0.1, 0.22, "sawtooth", 0.035]],
+  hit: [[196, 0, 0.12, "square", 0.05], [131, 0.07, 0.18, "square", 0.045], [87, 0.16, 0.3, "sawtooth", 0.04]],
+  item: [[988, 0, 0.07, "triangle", 0.08], [1319, 0.06, 0.2, "triangle", 0.08]],
 };
 export function sfx(kind: keyof typeof SFX) {
   if (!soundOn) return;
   try {
-    AC ??= new AudioContext();
-    if (AC.state === "suspended") void AC.resume();
+    const ac = audioContext();
+    if (!ac) return;
     for (const [f, t0, d, type = "triangle", gv = 0.1] of SFX[kind] ?? []) {
-      const o = AC.createOscillator(), g = AC.createGain(), s = AC.currentTime + t0;
+      const o = ac.createOscillator(), g = ac.createGain(), s = ac.currentTime + t0;
       o.type = type; o.frequency.value = f;
       g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(gv, s + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, s + d);
-      o.connect(g).connect(AC.destination); o.start(s); o.stop(s + d + 0.03);
+      o.connect(g).connect(ac.destination); o.start(s); o.stop(s + d + 0.03);
     }
   } catch { /* pas de son, pas grave */ }
 }

@@ -3,6 +3,7 @@ import { dayStr, slotLabel, type Player, type QuizSummary } from "../src/shared"
 import { api, confetti, frDay, sfx, toast, useCountdown, useGame } from "./lib";
 import { ApplauseMeter, PowerLine, ShellBanner } from "./fun";
 import { HuntLive } from "./hunt";
+import { KartLive } from "./kart/KartLive";
 import { RaceLive } from "./race";
 import { AdminGate, Avatar, FloatingReactions, Podium, QHead, RevealPanel, Shape, Timer, Visual } from "./ui";
 
@@ -81,11 +82,11 @@ function Host() {
       <div className={`screen stage${s?.question?.type === "music" && (s.phase === "question" || s.phase === "reveal") ? " music" : ""}`}>
         {!s || s.phase === "idle" ? <IdleScreen />
           : s.phase === "lobby" ? <LobbyScreen s={s} />
-          : s.phase === "question" ? <QuestionScreen s={s} offset={g.offset} />
+          : s.phase === "question" ? <QuestionScreen s={s} offset={g.offset} onKart={g.onKart} />
           : s.phase === "reveal" ? (
             <>
               <QHead s={s} right={<span className="eyebrow">Réponse révélée</span>} />
-              <div className={`reveal-top${["hunt", "race"].includes(s.question!.type) ? " solo" : ""}`}>{!["hunt", "race"].includes(s.question!.type) && <Visual q={s.question!} small />}<h2 className="prompt">{s.question!.prompt}</h2></div>
+              <div className={`reveal-top${["hunt", "race", "kart"].includes(s.question!.type) ? " solo" : ""}`}>{!["hunt", "race", "kart"].includes(s.question!.type) && <Visual q={s.question!} small />}<h2 className="prompt">{s.question!.prompt}</h2></div>
               {s.question!.type === "music" && <ApplauseMeter s={s} />}
               <RevealPanel s={s} />
             </>
@@ -126,14 +127,14 @@ function LobbyScreen({ s }: { s: NonNullable<ReturnType<typeof useGame>["state"]
   );
 }
 
-function QuestionScreen({ s, offset }: { s: NonNullable<ReturnType<typeof useGame>["state"]>; offset: { current: number } }) {
+function QuestionScreen({ s, offset, onKart }: { s: NonNullable<ReturnType<typeof useGame>["state"]>; offset: { current: number }; onKart: ReturnType<typeof useGame>["onKart"] }) {
   const q = s.question!;
   const { left, frac } = useCountdown(s, offset);
   return (
     <>
       <QHead s={s} right={<Timer left={left} frac={frac} />} />
       <ShellBanner s={s} />
-      {!["hunt", "race"].includes(q.type) && <Visual q={q} zoom={q.type === "zoom" ? 1 + 6 * frac : 1} blur={q.type === "zoom" ? 7 * frac : 0} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
+      {!["hunt", "race", "kart"].includes(q.type) && <Visual q={q} zoom={q.type === "zoom" ? 1 + 6 * frac : 1} blur={q.type === "zoom" ? 7 * frac : 0} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
       <h2 className="prompt big-prompt">{q.prompt}</h2>
       {q.authorId && s.players[q.authorId] && <p className="author-line">📬 Question proposée par <b>{s.players[q.authorId]!.name}</b></p>}
       <PowerLine s={s} />
@@ -145,6 +146,8 @@ function QuestionScreen({ s, offset }: { s: NonNullable<ReturnType<typeof useGam
         </div>
       ) : q.type === "hunt" ? (
         <HuntLive s={s} />
+      ) : q.type === "kart" ? (
+        <KartLive s={s} onKart={onKart} offset={offset} />
       ) : q.type === "race" ? (
         <RaceLive s={s} />
       ) : q.type === "closest" ? (

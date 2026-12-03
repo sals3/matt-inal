@@ -1,3 +1,4 @@
+import { kartWindowMs, type KartRun } from "./kart/rules";
 import { raceLength, type RaceRun } from "./race";
 import { fuzzyMatch, type Question, type Reveal } from "./shared";
 
@@ -74,7 +75,7 @@ export function validAnswer(q: Question, value: unknown): unknown {
     if (!Number.isFinite(n)) return undefined;
     return Math.min(q.data.max ?? n, Math.max(q.data.min ?? n, n));
   }
-  if (q.type === "hunt" || q.type === "race") return undefined; // Mini-jeux : messages « tap » et « race ».
+  if (q.type === "hunt" || q.type === "race" || q.type === "kart") return undefined; // Mini-jeux : messages « tap », « race » et « kart ».
   if (q.type === "music") {
     const v = (value ?? {}) as Record<string, unknown>;
     const s = (x: unknown) => String(x ?? "").trim().slice(0, 120);
@@ -95,9 +96,10 @@ export function scoreQuestion(q: Question, answers: RawAnswer[]): Reveal {
   const correct: number[] = [];
   const mult = q.doublePoints ? 2 : 1;
   // L'IA est permise, mais on perd le bonus vitesse en quittant l'onglet.
-  const bonus = (a: RawAnswer) => {
+  // `t` = temps écoulé sur `windowMs` : la question entière, ou la fenêtre de course du Grand Prix.
+  const bonus = (a: RawAnswer, t = a.at, windowMs = limitMs) => {
     if (!q.speedBonus || a.away || a.shelled) return 0;
-    const b = speedBonus(a.freeze ? Math.max(0, a.at - FREEZE_MS) : a.at, limitMs);
+    const b = speedBonus(a.freeze ? Math.max(0, t - FREEZE_MS) : t, windowMs);
     return a.crowned ? Math.round(b / 2) : b;
   };
   const away = answers.filter((a) => a.away).map((a) => a.playerId);
@@ -140,6 +142,25 @@ export function scoreQuestion(q: Question, answers: RawAnswer[]): Reveal {
       } else {
         points[a.playerId] = Math.round((HUNT_PARTIAL * dist) / len) * mult;
         detail[a.playerId] = v.eaten ? `🦈 Croqué à ${Math.round(dist)} m` : `${Math.round(dist)} m sur ${len}`;
+      }
+    }
+  } else if (q.type === "kart") {
+    // Les bots ne sont jamais dans `answers` : le podium se joue entre humains.
+    const windowMs = kartWindowMs(q);
+    const finishers = answers.filter((a) => (a.value as KartRun).finish).sort((x, y) => ((x.value as KartRun).time ?? x.at) - ((y.value as KartRun).time ?? y.at));
+    for (const a of answers) {
+      const v = a.value as KartRun;
+      const prog = clamp01(v.prog);
+      picks[a.playerId] = Math.round(prog * 100);
+      if (v.finish) {
+        const place = finishers.indexOf(a) + 1;
+        const t = v.time ?? a.at;
+        const sec = Math.round(t / 1000);
+        points[a.playerId] = (BASE + bonus(a, t, windowMs) + (RACE_PODIUM[place - 1] ?? 0)) * mult;
+        detail[a.playerId] = `🏁 ${place === 1 ? "1er" : `${place}e`} en ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+      } else {
+        points[a.playerId] = Math.round(HUNT_PARTIAL * prog) * mult;
+        detail[a.playerId] = `🏎️ ${Math.round(prog * 100)} % de la course`;
       }
     }
   } else if (q.type === "music") {

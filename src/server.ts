@@ -2,9 +2,10 @@ import type { ServerWebSocket } from "bun";
 import index from "../web/index.html";
 import { openStore } from "./db";
 import { Game } from "./game";
+import { isKartArt } from "./kart/art";
 import { SCENES } from "./scenes";
-import { raceLevel } from "./race";
-import { addDays, dayStr, MAX_BONUS, mondayOf, nameKey, TYPES, type ClientMsg, type Player, type PowerKind, type Question, type QuizStatus, type ServerMsg } from "./shared";
+import { cleanQuestion } from "./questions";
+import { addDays, dayStr, MAX_BONUS, mondayOf, nameKey, type ClientMsg, type Player, type PowerKind, type Question, type QuizStatus, type ServerMsg } from "./shared";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TEAM_CODE = (process.env.TEAM_CODE ?? "MATIN").trim().toUpperCase();
@@ -55,56 +56,7 @@ function profile(b: Partial<{ name: string; emoji: string; color: string; avatar
 }
 const optNum = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
 const linkedPlayer = (id: unknown) => (id && store.player(String(id)) ? String(id) : null);
-
-const TYPE_IDS = new Set(TYPES.map((t) => t.id));
-function cleanQuestion(raw: any): Question | null {
-  if (!raw || !TYPE_IDS.has(raw.type)) return null;
-  const d = raw.data ?? {};
-  const strs = (a: unknown, n: number) => (Array.isArray(a) ? a.slice(0, n).map((s) => clean(s, 80)) : []);
-  const num = (v: unknown, dflt: number) => (Number.isFinite(Number(v)) ? Number(v) : dflt);
-  const data: Question["data"] = {};
-  if (raw.type === "closest") Object.assign(data, { answer: num(d.answer, 0), min: num(d.min, 0), max: num(d.max, 10) });
-  else if (raw.type === "hunt") {
-    const clamp = (v: unknown, lo: number, hi: number, dflt: number) => Math.min(hi, Math.max(lo, num(v, dflt)));
-    const scene = typeof d.scene === "string" && SCENES[d.scene] ? d.scene : undefined;
-    const spots = (Array.isArray(d.spots) ? d.spots : []).slice(0, 8)
-      .map((s: any) => ({ label: clean(s?.label, 40), x: clamp(s?.x, 0, 1, 0.5), y: clamp(s?.y, 0, 1, 0.5), r: clamp(s?.r, 0.015, 0.2, 0.04) }))
-      .filter((s: { label: string }) => s.label);
-    Object.assign(data, { spots, ratio: scene ? SCENES[scene]!.ratio : clamp(d.ratio, 0.3, 3, 1.5), ...(scene ? { scene } : {}) });
-  } else if (raw.type === "race") {
-    Object.assign(data, { seed: Math.abs(Math.trunc(num(d.seed, 1))) % 2 ** 31, level: raceLevel(d.level) });
-  } else if (raw.type === "music") {
-    Object.assign(data, {
-      title: clean(d.title, 120), artist: clean(d.artist, 120), alts: strs(d.alts, 10).filter(Boolean),
-      year: Number.isInteger(Number(d.year)) && Number(d.year) > 0 ? Number(d.year) : null,
-      hints: strs(d.hints, 3), mode: d.mode === "rec" ? "rec" : "live", style: clean(d.style, 40), audioId: d.audioId ? clean(d.audioId, 32) : null,
-    });
-  } else {
-    const n = raw.type === "tf" ? 2 : 4;
-    const choices = strs(d.choices, n);
-    while (choices.length < n) choices.push("");
-    Object.assign(data, { choices });
-    if (raw.type !== "majority") data.correct = Math.min(n - 1, Math.max(0, Math.trunc(num(d.correct, 0))));
-  }
-  if (d.strict) data.strict = true;
-  // Mort subite et question à enjeu : pas au Mercredi musical, et jamais les deux à la fois.
-  if (raw.type !== "music" && raw.type !== "hunt" && raw.type !== "race") {
-    if (d.stake) data.stake = true;
-    else if (d.sudden) data.sudden = true;
-  }
-  return {
-    id: clean(raw.id, 32),
-    type: raw.type,
-    prompt: clean(raw.prompt, 300),
-    emoji: clean(raw.emoji, 24),
-    imageId: raw.imageId ? clean(raw.imageId, 32) : null,
-    timeLimit: Math.min(120, Math.max(5, Math.trunc(num(raw.timeLimit, 20)))),
-    speedBonus: raw.speedBonus !== false,
-    doublePoints: !!raw.doublePoints,
-    data,
-    authorId: linkedPlayer(raw.authorId),
-  };
-}
+const qOpts = { isPlayer: (id: string) => !!store.player(id), hasScene: (id: string) => !!SCENES[id] };
 
 server = Bun.serve<WsData, any>({
   port: PORT,
@@ -185,7 +137,7 @@ server = Bun.serve<WsData, any>({
         const me = playerOf(req);
         if (!me) return fail("Non connecté.", 401);
         const b = await body<{ question: unknown }>(req);
-        const q = cleanQuestion(b.question);
+        const q = cleanQuestion(b.question, qOpts);
         if (!q || q.type === "music") return fail("Question invalide.");
         if (!q.prompt) return fail("Écris ta question.");
         if (q.data.choices && q.data.choices.filter(Boolean).length < 2) return fail("Il faut au moins deux réponses.");
@@ -252,7 +204,7 @@ server = Bun.serve<WsData, any>({
         const slot = slotOf(req);
         if (!isDay(day) || slot === null) return fail(slot === null ? "Créneau invalide." : "Date invalide.");
         const b = await body<{ theme: string; status: QuizStatus; questions: unknown[] }>(req);
-        const questions = (Array.isArray(b.questions) ? b.questions : []).slice(0, 20).map(cleanQuestion).filter((q): q is Question => !!q);
+        const questions = (Array.isArray(b.questions) ? b.questions : []).slice(0, 20).map((q) => cleanQuestion(q, qOpts)).filter((q): q is Question => !!q);
         const status: QuizStatus = b.status === "ready" || b.status === "played" ? b.status : "draft";
         return json(store.saveQuiz(day, slot, clean(b.theme, 80), status, questions));
       },
@@ -274,6 +226,14 @@ server = Bun.serve<WsData, any>({
       const m = store.media(req.params.id);
       if (!m) return new Response("Introuvable", { status: 404 });
       return new Response(new Blob([m.bytes as Uint8Array<ArrayBuffer>]), { headers: { "content-type": m.mime, "cache-control": "public, max-age=31536000, immutable" } });
+    },
+
+    // Illustrations facultatives du Grand Prix (web/kart/art/) : le jeu dessine ses portraits par code sans elles.
+    "/kart-art/:file": async (req) => {
+      const file = req.params.file;
+      const f = isKartArt(file) ? Bun.file(`${import.meta.dir}/../web/kart/art/${file}`) : null;
+      if (!f || !(await f.exists())) return new Response("Introuvable", { status: 404 });
+      return new Response(f, { headers: { "content-type": "image/png", "cache-control": "public, max-age=3600" } });
     },
 
     "/api/leaderboard": (req) => {
@@ -409,6 +369,8 @@ server = Bun.serve<WsData, any>({
       ws.subscribe("game");
       if (ws.data.player) { ws.subscribe(`p:${ws.data.player.id}`); game.join(ws.data.player); }
       ws.send(JSON.stringify({ t: "state", s: game.state() } satisfies ServerMsg));
+      // 🏎️ En pleine course : l'objet en main et l'instantané courant (reconnexion : on repart d'où le serveur nous a vus).
+      if (ws.data.player && game.kart) for (const m of game.kart.welcome(ws.data.player.id)) ws.send(JSON.stringify(m));
     },
     message(ws: ServerWebSocket<WsData>, raw) {
       let msg: ClientMsg;
@@ -419,6 +381,15 @@ server = Bun.serve<WsData, any>({
       else if (msg.t === "help" && me) reply(game.help(me, String(msg.target)));
       else if (msg.t === "tap" && me) reply(game.tap(me, String(msg.qid), Number(msg.x), Number(msg.y)));
       else if (msg.t === "race" && me) reply(game.race(me, String(msg.qid), Number(msg.d), Number(msg.lives)));
+      else if ((msg.t === "kpick" || msg.t === "kpos" || msg.t === "kbox" || msg.t === "kuse" || msg.t === "khit") && me) {
+        const kart = game.kartFor(String(msg.qid));
+        if (!kart) return;
+        if (msg.t === "kpick") reply(kart.pick(me.id, msg.pilot, msg.kart, msg.ready === undefined ? undefined : !!msg.ready));
+        else if (msg.t === "kpos") kart.pos(me.id, { x: Number(msg.x), y: Number(msg.y), a: Number(msg.a), v: Number(msg.v), fx: Number(msg.fx) });
+        else if (msg.t === "kbox") kart.box(me.id, Number(msg.box));   // refus silencieux : passer une rangée en portant un objet, c'est normal
+        else if (msg.t === "kuse") reply(kart.use(me.id, !!msg.back));
+        else kart.hit(me.id, { item: msg.item, shot: msg.shot === undefined ? undefined : String(msg.shot), by: msg.by === undefined ? undefined : String(msg.by) });
+      }
       else if (msg.t === "react" && me) game.react(me.id, msg);
       else if (msg.t === "away" && me) game.markAway(me);
       else if (msg.t === "power" && me) {

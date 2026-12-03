@@ -3,6 +3,7 @@ import { shuffleChoices } from "./game";
 import { scoreQuestion } from "./scoring";
 import { SCENES } from "./scenes";
 import { LEVELS, makeCourse, RACE, raceLength } from "./race";
+import { cleanQuestion } from "./questions";
 import { nameKey, spotHit, type Question } from "./shared";
 
 test("pseudos sosies : même clé", () => {
@@ -100,4 +101,19 @@ test("course : arrivée 1 000 + vitesse + podium ; sinon une part de 700 selon l
   expect(r.points.d).toBe(175 + 100);
   expect(r.detail.a).toContain("1er");
   expect(r.detail.c).toContain("Croqué");
+});
+
+const opts = { isPlayer: () => false, hasScene: () => false };
+test("kart : piste, tours et chrono nettoyés", () => {
+  const q = cleanQuestion({ id: "k1", type: "kart", prompt: "GP", timeLimit: 999, data: { track: "lune", laps: 9, bots: false, sudden: true, stake: true } }, opts)!;
+  expect(q.timeLimit).toBe(240);
+  expect(q.data).toEqual({ track: "cafeteria", laps: 4, bots: false });
+  expect(cleanQuestion({ id: "k2", type: "kart", timeLimit: 30, data: { track: "cabane", laps: 0 } }, opts)!.data).toEqual({ track: "cabane", laps: 1, bots: true });
+  // Plancher de 120 s pour le Grand Prix (le minimum de l'éditeur) : une course ne tient pas en 30 s.
+  expect(cleanQuestion({ id: "k3", type: "kart", timeLimit: 30, data: {} }, opts)!.timeLimit).toBe(120);
+  expect(cleanQuestion({ id: "k4", type: "kart", timeLimit: 5, data: {} }, opts)!.timeLimit).toBe(120);
+  expect(cleanQuestion({ id: "k5", type: "kart", data: {} }, opts)!.timeLimit).toBe(120);
+  expect(cleanQuestion({ id: "k6", type: "kart", timeLimit: 150, data: {} }, opts)!.timeLimit).toBe(150);
+  expect(cleanQuestion({ id: "m2", type: "mc", timeLimit: 5, data: {} }, opts)!.timeLimit).toBe(5);
+  expect(cleanQuestion({ id: "m", type: "mc", timeLimit: 999, data: {} }, opts)!.timeLimit).toBe(120);
 });

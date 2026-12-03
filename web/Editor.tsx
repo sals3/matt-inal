@@ -3,6 +3,7 @@ import { MAX_BONUS, slotLabel, TYPES, TYPE_LABEL, upcomingWeekdays, weekday, typ
 import { api, frDay, resizeImage, toast } from "./lib";
 import { SubmissionInbox } from "./fun";
 import { HuntEditor, HuntPreview } from "./hunt";
+import { KartEditor, KartPreview, KART_TIMES } from "./kart/KartEditor";
 import { RaceEditor, RacePreview } from "./race";
 import { SCENES } from "../src/scenes";
 import { AdminGate, Shape, Visual } from "./ui";
@@ -23,6 +24,7 @@ function blankQuestion(type: QType, day: string): Question {
   if (type === "music") return { ...base, emoji: "🎹", prompt: "Devine la toune que je joue", timeLimit: 60, data: { title: "", artist: "", alts: [], year: null, hints: ["", "", ""], mode: "live", style: "Piano instru", audioId: null } };
   if (type === "closest") return { ...base, data: { answer: 5, min: 0, max: 10 } };
   if (type === "race") return { ...base, emoji: "🏁", prompt: "La grande course : évite les requins et les filets!", timeLimit: 75, data: { seed: Math.floor(Math.random() * 2 ** 31), level: "agite" } };
+  if (type === "kart") return { ...base, emoji: "🥔", prompt: "Le Grand Prix Kart-offel : pédale au fond!", timeLimit: 180, data: { track: "cafeteria", laps: 3, bots: true } };
   if (type === "hunt") {
     const sc = SCENES.recif!;
     return { ...base, emoji: "🔎", prompt: "Trouve les objets cachés dans le décor!", timeLimit: 60, data: { scene: "recif", ratio: sc.ratio, spots: sc.spots.map((s) => ({ ...s })) } };
@@ -189,7 +191,7 @@ function Editor() {
                   </div>
                   <div className="field"><label htmlFor="prompt">Question</label><textarea id="prompt" className="input" rows={2} value={q.prompt} placeholder="Écris ta question ici" onChange={(e) => patchQ((x) => ({ ...x, prompt: e.target.value }))} /></div>
 
-                  {!["music", "hunt", "race"].includes(q.type) && (
+                  {!["music", "hunt", "race", "kart"].includes(q.type) && (
                     <div className="field"><span className="flabel">Image de fond</span>
                       <div className="drop" onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("over")} onDrop={onDrop}>
                         <div className="thumb" style={q.imageId ? { backgroundImage: `url(/media/${q.imageId})` } : undefined}>{q.imageId ? "" : q.emoji || "🖼️"}</div>
@@ -203,15 +205,15 @@ function Editor() {
                     </div>
                   )}
 
-                  {q.type === "race" ? <RaceEditor q={q} patchData={patchData} /> : q.type === "hunt" ? <HuntEditor q={q} patchData={patchData} onPickImage={(f) => void upload(f, "image")} /> : <Answers q={q} patchData={patchData} upload={upload} />}
+                  {q.type === "kart" ? <KartEditor q={q} patchData={patchData} /> : q.type === "race" ? <RaceEditor q={q} patchData={patchData} /> : q.type === "hunt" ? <HuntEditor q={q} patchData={patchData} onPickImage={(f) => void upload(f, "image")} /> : <Answers q={q} patchData={patchData} upload={upload} />}
 
                   <div className="field"><span className="flabel">Chrono</span>
-                    <div className="types">{TIMES.map((t) => <button key={t} className="type" aria-pressed={q.timeLimit === t} onClick={() => patchQ((x) => ({ ...x, timeLimit: t }))}>{t} s</button>)}</div></div>
+                    <div className="types">{(q.type === "kart" ? KART_TIMES : TIMES).map((t) => <button key={t} className="type" aria-pressed={q.timeLimit === t} onClick={() => patchQ((x) => ({ ...x, timeLimit: t }))}>{t} s</button>)}</div></div>
                   <div className="row">
                     {q.type !== "music" && <label className="toggle"><input type="checkbox" checked={q.speedBonus} onChange={(e) => patchQ((x) => ({ ...x, speedBonus: e.target.checked }))} /> Bonus vitesse (200 pts max)</label>}
                     <label className="toggle"><input type="checkbox" checked={q.doublePoints} onChange={(e) => patchQ((x) => ({ ...x, doublePoints: e.target.checked }))} /> Points doubles</label>
                     <label className="toggle" title="Quitter le quiz pendant la question (ChatGPT, Google…) donne 0 point"><input type="checkbox" checked={!!q.data.strict} onChange={(e) => patchData({ strict: e.target.checked || undefined })} /> 🧠 Cerveau strict (pas d'IA)</label>
-                    {!["music", "hunt", "race"].includes(q.type) && <>
+                    {!["music", "hunt", "race", "kart"].includes(q.type) && <>
                       <label className="toggle" title="Bonne réponse ×1,5, mauvaise réponse −300"><input type="checkbox" checked={!!q.data.sudden} onChange={(e) => patchData({ sudden: e.target.checked || undefined, stake: undefined })} /> 💀 Mort subite</label>
                       <label className="toggle" title="Chacun mise de 0 à 1 000 : bonne réponse 500 + la mise, mauvaise −la mise"><input type="checkbox" checked={!!q.data.stake} onChange={(e) => patchData({ stake: e.target.checked || undefined, sudden: undefined })} /> 🎰 Question à enjeu</label>
                     </>}
@@ -317,9 +319,11 @@ function Preview({ q }: { q: Question }) {
     <>
       <div className="notch" />
       <div className="pv-head"><span className="pill">{TYPE_LABEL[q.type]}</span><span className="mono small">{q.timeLimit} s{q.doublePoints ? " · ×2" : ""}</span></div>
-      {!["hunt", "race"].includes(q.type) && <Visual q={q} zoom={q.type === "zoom" ? 2.6 : 1} blur={q.type === "zoom" ? 2 : 0} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
+      {!["hunt", "race", "kart"].includes(q.type) && <Visual q={q} zoom={q.type === "zoom" ? 2.6 : 1} blur={q.type === "zoom" ? 2 : 0} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
       <p className="prompt">{q.prompt || "Ta question ici"}</p>
-      {q.type === "race" ? (
+      {q.type === "kart" ? (
+        <KartPreview q={q} />
+      ) : q.type === "race" ? (
         <RacePreview q={q} />
       ) : q.type === "hunt" ? (
         <HuntPreview q={q} />

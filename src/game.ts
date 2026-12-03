@@ -1,4 +1,5 @@
 import type { Store } from "./db";
+import { KartRace } from "./kart/race";
 import { RACE, raceLength } from "./race";
 import { authorBonus, HELP_BONUS, HUNT_STUN_MS, hintTimes, scoreQuestion, validAnswer, type RawAnswer } from "./scoring";
 import {
@@ -8,6 +9,10 @@ import {
 
 /** Délai de grâce après le chrono, pour la latence réseau. */
 const GRACE_MS = 600;
+/** Tout le monde a répondu (ou fin forcée du Grand Prix) : la révélation suit presque tout de suite. */
+const REVEAL_SOON_MS = 900;
+/** Grand Prix : une fois tous les humains arrivés, on laisse voir la fin de course avant de révéler. */
+export const FINISH_REVEAL_MS = 4000;
 
 /** Retire ce qui donnerait la réponse avant la révélation. */
 function sanitize(q: Question, hintsShown: number, revealed: boolean): Question {
@@ -66,6 +71,8 @@ export class Game {
   hunts = new Map<string, { found: number[]; lastAt: number; stunUntil: number }>();
   /** 🏁 Course en cours : distance, vies, arrivée ou croqué. */
   races = new Map<string, { d: number; lives: number; at: number; done?: "finish" | "eaten"; place?: number }>();
+  /** 🏎️ Grand Prix en cours (question kart) : garage, grille, positions, arrivées. */
+  kart: KartRace | null = null;
   private pendingBroadcast: ReturnType<typeof setTimeout> | null = null;
   week = "";
   crownId: string | null = null;
@@ -114,6 +121,7 @@ export class Game {
       applause: this.phase === "reveal" && q?.type === "music" ? this.applause : null,
       hunt: Object.fromEntries([...this.hunts].map(([id, h]) => [id, h.found.length])),
       race: Object.fromEntries([...this.races].map(([id, r]) => [id, { d: Math.round(r.d), lives: r.lives, done: r.done, place: r.place }])),
+      kart: this.kart?.publicState() ?? null,
       presence: [...this.presence.values()].map((p) => p.player),
       reveal: this.phase === "reveal" ? this.reveal : null,
       totals: this.totals,
@@ -128,19 +136,28 @@ export class Game {
     this.timers.forEach(clearTimeout);
     this.timers = [];
   }
+  private stopKart() {
+    this.kart?.stop();
+    this.kart = null;
+  }
 
   /* ----- Présence ----- */
   join(player: Player) {
     const p = this.presence.get(player.id);
     this.presence.set(player.id, { player, sockets: (p?.sockets ?? 0) + 1 });
     if (this.phase !== "idle") this.participants.set(player.id, player);
+    // 🏎️ Arrivé pendant le garage : il prend le départ ; après, il regarde.
+    this.kart?.join(player);
     this.broadcast();
   }
   leave(playerId: string) {
     const p = this.presence.get(playerId);
     if (!p) return;
-    if (p.sockets <= 1) this.presence.delete(playerId);
-    else p.sockets--;
+    if (p.sockets <= 1) {
+      this.presence.delete(playerId);
+      // 🏎️ Parti pour de bon : il garde son kart, mais on ne l'attend plus (départ avancé, fin de course).
+      this.kart?.leave(playerId);
+    } else p.sockets--;
     this.broadcast();
   }
   rename(player: Player) {
@@ -158,6 +175,7 @@ export class Game {
     const quiz = { ...stored, questions: stored.questions.map((q) => shuffleChoices(q)) };
     if (!quiz.questions.length) return "Ce quiz n'a pas encore de questions.";
     this.clearTimers();
+    this.stopKart();
     Object.assign(this, { quiz, phase: "lobby", qIndex: -1, totals: {}, reveal: null, answers: new Map(), startedAt: 0, deadline: 0 });
     this.participants = new Map([...this.presence.values()].map((p) => [p.player.id, p.player]));
     this.week = mondayOf(dayStr());
@@ -179,6 +197,7 @@ export class Game {
 
   private startQuestion(i: number) {
     this.clearTimers();
+    this.stopKart();
     const q = this.quiz!.questions[i]!;
     Object.assign(this, { qIndex: i, phase: "question", answers: new Map(), away: new Set(), powerUse: new Map(), helps: new Map(), hunts: new Map(), races: new Map(), shell: null, applause: null, reveal: null, hintsShown: 0 });
     if (q.data.sudden) this.toast("💀 Mort subite! Bonne réponse ×1,5, mauvaise réponse −300.");
@@ -188,6 +207,18 @@ export class Game {
     this.timers.push(setTimeout(() => this.doReveal(), q.timeLimit * 1000 + GRACE_MS));
     if (q.type === "music") {
       hintTimes(q).forEach((t, k) => this.timers.push(setTimeout(() => { this.hintsShown = k + 1; this.broadcast(); }, t)));
+    }
+    if (q.type === "kart") {
+      this.kart = new KartRace({
+        q, startedAt: this.startedAt, racers: [...this.presence.values()].map((p) => p.player),
+        now: () => Date.now(), rand: Math.random,
+        publish: (m) => this.publish(m), publishTo: (id, m) => this.publishTo(id, m),
+        onFinish: (id, run, at) => { this.answers.set(id, { playerId: id, value: run, at, away: this.away.has(id) }); },
+        // Tous arrivés : le dernier voit son « 🏁 2e! » et la course des bots avant la révélation (le chrono et « Révéler
+        // maintenant » passent avant). Fin forcée (30 s après le premier) : ceux qui roulaient voyaient le compte à rebours.
+        onEnd: (why) => { this.timers.push(setTimeout(() => this.doReveal(), why === "finished" ? FINISH_REVEAL_MS : REVEAL_SOON_MS)); },
+        onChange: () => this.broadcastSoon(),
+      });
     }
     if (q.authorId) {
       const author = this.store.player(q.authorId);
@@ -203,6 +234,7 @@ export class Game {
     if (this.answers.has(player.id)) return "Ta réponse est déjà verrouillée.";
     if (q.type === "hunt") return "Clique dans le décor pour trouver les objets.";
     if (q.type === "race") return "Nage jusqu'à l'arrivée!";
+    if (q.type === "kart") return "Pilote jusqu'à l'arrivée!";
     const at = Date.now() - this.startedAt;
     if (at > q.timeLimit * 1000 + GRACE_MS) return "Le temps est écoulé.";
     const v = validAnswer(q, value);
@@ -222,7 +254,12 @@ export class Game {
   /** Tout le monde a répondu (sauf l'auteur de la question) : on révèle sans attendre la fin du chrono. */
   private revealIfAllDone(q: Question) {
     const expected = [...this.presence.keys()].filter((id) => id !== q.authorId);
-    if (expected.length > 0 && expected.every((id) => this.answers.has(id))) this.timers.push(setTimeout(() => this.doReveal(), 900));
+    if (expected.length > 0 && expected.every((id) => this.answers.has(id))) this.timers.push(setTimeout(() => this.doReveal(), REVEAL_SOON_MS));
+  }
+
+  /** 🏎️ La course visée par un message `k*`, seulement pendant la question affichée. */
+  kartFor(qid: string): KartRace | null {
+    return this.phase === "question" && this.question?.id === qid ? this.kart : null;
   }
 
   /** Les messages de course arrivent souvent : on regroupe les mises à jour (4 par seconde). */
@@ -302,6 +339,13 @@ export class Game {
     const q = this.question;
     if (this.phase !== "question" || !q || !this.gameId) return "Aucune question en cours.";
     this.clearTimers();
+    // 🏎️ La course s'arrête (classement final figé, bots compris) ; ceux qui roulent encore gardent leur progression.
+    if (this.kart) {
+      this.kart.stop();
+      for (const r of this.kart.results()) {
+        if (!this.answers.has(r.id)) this.answers.set(r.id, { playerId: r.id, value: r.run, at: r.at, away: this.away.has(r.id) });
+      }
+    }
     // 🏁 Ceux qui nagent encore gardent leur distance.
     for (const [id, r] of this.races) {
       if (!this.answers.has(id) && r.d > 0) this.answers.set(id, { playerId: id, value: { dist: r.d, lives: r.lives }, at: r.at, away: this.away.has(id) });
@@ -347,6 +391,7 @@ export class Game {
 
   private podium(): null {
     this.clearTimers();
+    this.stopKart();   // la dernière course ne doit pas traîner dans l'état du podium
     this.phase = "podium";
     if (this.gameId) this.store.endGame(this.gameId);
     if (this.quiz) this.store.setQuizStatus(this.quiz.id, "played");
@@ -356,6 +401,7 @@ export class Game {
 
   close(): null {
     this.clearTimers();
+    this.stopKart();
     if (this.gameId && this.phase !== "podium" && this.phase !== "idle") this.store.endGame(this.gameId);
     Object.assign(this, { phase: "idle", gameId: null, quiz: null, qIndex: -1, reveal: null, totals: {}, answers: new Map(), powerUse: new Map(), shell: null });
     this.participants = new Map();
@@ -408,6 +454,7 @@ export class Game {
     if (q.type === "music") return "Pas de coup de main au Mercredi musical : c'est entre toi et ton oreille.";
     if (q.type === "hunt") return "Pas de coup de main à la chasse : chacun ses lunettes!";
     if (q.type === "race") return "Pas de coup de main dans la course : chacun ses nageoires!";
+    if (q.type === "kart") return "Pas de coup de main au Grand Prix : chacun son volant!";
     if (q.authorId === player.id) return "C'est ta question!";
     if (this.answers.has(player.id)) return "Ta réponse est déjà verrouillée.";
     if (this.helpUsed.has(player.id)) return "T'as déjà utilisé ton coup de main dans cette partie.";
