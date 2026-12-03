@@ -9,7 +9,7 @@ import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
 import { isKartArt } from "./kart/art";
 import { driveInput, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, NEAR_FADE, NEAR_GONE, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
 import { createEngine } from "../web/kart/audio";
-import { RaceClient } from "../web/kart/client";
+import { RaceClient, raceClientFor } from "../web/kart/client";
 import { wsSend } from "../web/lib";
 import type { ClientMsg, ItemKind, KartEvent, KartId, KartSnap, Player, PublicState, QData, Question, ServerMsg, Shot } from "./shared";
 
@@ -1318,6 +1318,23 @@ describe("le client de course : décor, tactile, moteur, envois", () => {
     c.update(state, false);
     run(c, GO - 2500, GO + 1000);
     expect(kartOf(c).kart!.v).toBe(0);
+  });
+
+  test("l'écran de course démonté puis remonté en pleine course (profil ouvert, puis fermé) retrouve son client et l'objet en main", () => {
+    const make = () => new RaceClient({ q, me, offset: { current: 0 }, send: () => true });
+    const held = (c: RaceClient) => (c as unknown as { item: ItemKind | null; itemN: number });
+    const a = raceClientFor("q1:1000", make);
+    a.setTouch(true);
+    a.update(state, false);
+    run(a, GO - 2500, GO + 1000);
+    a.message({ t: "kitem", item: "chili3", n: 3 });   // reçu avant le démontage : le serveur ne le renverra pas
+    const b = raceClientFor("q1:1000", make);           // remontage : même question, même départ
+    expect(b).toBe(a);
+    expect(held(b)).toMatchObject({ item: "chili3", itemN: 3 });
+    expect(kartOf(b).kart!.v).toBeGreaterThan(5);
+    const c = raceClientFor("q1:2000", make);           // la même question rejouée plus tard : un client neuf
+    expect(c).not.toBe(a);
+    expect(held(c).item).toBeNull();
   });
 
   function fakeAudio() {

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type JSX, type PointerEvent as ReactPointe
 import type { ClientMsg, Player, PublicState, Question } from "../../src/shared";
 import { COUNTDOWN_MS } from "../../src/kart/rules";
 import { ord, useNow, type useGame } from "../lib";
-import { prepareTrack, RaceClient, trackOf, type Hud, type TouchAction } from "./client";
+import { prepareTrack, RaceClient, raceClientFor, trackOf, type Hud, type TouchAction } from "./client";
 import { entryPick, Garage, type Pick } from "./Garage";
 import { placeLabel } from "./sim";
 
@@ -16,7 +16,8 @@ type Props = {
 
 export function KartGame({ q, s, me, offset, done, send, trySend, onKart }: Props): JSX.Element {
   // En course, les envois sont silencieux (≈ 15 positions/s) : hors ligne, le bandeau de Player.tsx suffit.
-  const [client] = useState(() => new RaceClient({ q, me, offset, send: trySend }));
+  // Remonté en pleine course (profil ouvert, puis fermé) : le même client, avec son objet en main.
+  const [client] = useState(() => raceClientFor(`${q.id}:${s.startedAt}`, () => new RaceClient({ q, me, offset, send: trySend })));
   const [pick, setPick] = useState<Pick | null>(null);
   const now = useNow(200) + offset.current;
   const kp = s.kart;

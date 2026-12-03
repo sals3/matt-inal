@@ -70,6 +70,20 @@ export async function prepareTrack(id: TrackId): Promise<void> {
   prebuildBackdrop(trackGeom(id));
 }
 
+/* ---------- Un client par question ---------- */
+
+let kept: { key: string; client: RaceClient } | null = null;
+
+/**
+ * Le client de course de la question en cours (clé : question et heure de départ). L'écran de course peut être démonté
+ * puis remonté en pleine course (profil ouvert, puis fermé) : il retrouve le même client, avec son objet en main, ses
+ * tirs et son kart, et useGame lui rejoue les messages reçus entre-temps. Une autre question en crée un neuf.
+ */
+export function raceClientFor(key: string, make: () => RaceClient): RaceClient {
+  if (kept?.key !== key) kept = { key, client: make() };
+  return kept.client;
+}
+
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const r2 = (n: number) => Math.round(n * 100) / 100;
 export const chrono = (ms: number) => {
