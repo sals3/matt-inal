@@ -57,7 +57,7 @@ const floors = new Map<TrackId, Floor>();
 
 export const trackOf = (q: Question): TrackId => (q.data.track && Object.hasOwn(TRACKS, q.data.track) ? q.data.track : "cafeteria");
 
-function floorFor(id: TrackId): Floor {
+export function floorFor(id: TrackId): Floor {
   let f = floors.get(id);
   if (!f) { f = buildFloor(trackGeom(id)); floors.set(id, f); }
   return f;
@@ -72,7 +72,7 @@ export async function prepareTrack(id: TrackId): Promise<void> {
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const chrono = (ms: number) => {
+export const chrono = (ms: number) => {
   const t = Math.max(0, Math.floor(ms / 100)), s = Math.floor(t / 10);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.${t % 10}`;
 };

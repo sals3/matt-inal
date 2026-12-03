@@ -9,6 +9,8 @@ import {
 
 /** Délai de grâce après le chrono, pour la latence réseau. */
 const GRACE_MS = 600;
+/** Grand Prix : une fois tous les humains arrivés, on laisse voir la fin de course avant de révéler. */
+export const FINISH_REVEAL_MS = 4000;
 
 /** Retire ce qui donnerait la réponse avant la révélation. */
 function sanitize(q: Question, hintsShown: number, revealed: boolean): Question {
@@ -210,8 +212,8 @@ export class Game {
         now: () => Date.now(), rand: Math.random,
         publish: (m) => this.publish(m), publishTo: (id, m) => this.publishTo(id, m),
         onFinish: (id, run, at) => { this.answers.set(id, { playerId: id, value: run, at, away: this.away.has(id) }); },
-        // Comme les autres mini-jeux : on laisse voir l'arrivée un instant avant de révéler.
-        onEnd: () => { this.timers.push(setTimeout(() => this.doReveal(), 900)); },
+        // Le dernier arrivé voit son « 🏁 2e! » et la course des bots avant la révélation (le chrono et « Révéler maintenant » passent avant).
+        onEnd: () => { this.timers.push(setTimeout(() => this.doReveal(), FINISH_REVEAL_MS)); },
         onChange: () => this.broadcastSoon(),
       });
     }
@@ -386,6 +388,7 @@ export class Game {
 
   private podium(): null {
     this.clearTimers();
+    this.stopKart();   // la dernière course ne doit pas traîner dans l'état du podium
     this.phase = "podium";
     if (this.gameId) this.store.endGame(this.gameId);
     if (this.quiz) this.store.setQuizStatus(this.quiz.id, "played");

@@ -735,3 +735,39 @@ kbd { font-family: var(--f-mono); font-size: 12px; padding: 1px 6px; border-radi
   color: #fff; font-size: clamp(20px, 5cqw, 40px); touch-action: none; -webkit-tap-highlight-color: transparent; }
 .kt button:active { background: rgba(255, 210, 63, .55); }
 .kart-stage.touch .kh-watch { bottom: calc(6cqw + clamp(54px, 13cqw, 110px)); }
+
+/* ---------- Grand Prix : écran de Matt, révélation, éditeur ---------- */
+.bg-track { background: linear-gradient(160deg, #8FD3FF, #D7EEFF 45%, #6f7a8c); }
+.av.bot { background: var(--surface-2); font-size: 14px; }
+.kgrid-wrap { display: grid; gap: 16px; }
+.kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.kcard { display: grid; justify-items: center; gap: 4px; padding: 12px; border-radius: 18px; background: var(--surface-2); text-align: center; border: 2px solid transparent; }
+.kcard canvas, .kcard img { border-radius: 16px; }
+.kcard .kname { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; max-width: 100%; }
+.kcard .kready { font-size: 13px; color: var(--ink-2); }
+.kcard.ready { border-color: var(--good); background: var(--good-soft); }
+.kcard.ready .kready { color: var(--good); font-weight: 700; }
+.klive { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .klive { grid-template-columns: minmax(0, 1fr); } }
+.kmap-box { position: relative; border-radius: 18px; overflow: hidden; background: #171a20; }
+.kmap { display: block; width: 100%; height: auto; }
+.klight { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--display, inherit); font-size: clamp(64px, 14vw, 140px); font-weight: 800; color: #fff; text-shadow: 0 4px 24px rgba(0,0,0,.7); background: rgba(20, 12, 40, .35); pointer-events: none; }
+.klight.go { color: var(--good-bright, #5EE0A0); background: transparent; }
+.kside { display: grid; gap: 12px; min-width: 0; }
+.kend { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--sun); color: var(--on-sun); }
+.kranking, .kreveal { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.kranking li { display: grid; grid-template-columns: 24px 28px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 14px; }
+.kranking li.done { color: var(--good); }
+.kranking .kn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.kranking canvas, .kranking img, .kreveal canvas, .kreveal img { border-radius: 50%; }
+.kplace { text-align: center; }
+.kfeed { list-style: none; margin: 0; padding: 10px 12px; display: grid; gap: 4px; font-size: 14px; border-radius: 14px; background: var(--surface-2); min-height: 6.5em; }
+.kfeed li:first-child { font-weight: 700; }
+.kfeed li:not(:first-child) { opacity: .75; }
+.kreveal .kr { grid-template-columns: 28px 36px minmax(0, 1fr) auto; }
+.kreveal .kr.bot { opacity: .8; }
+.kreveal .kr .ma-txt > b { display: inline-flex; align-items: center; gap: 6px; }
+.track-card { width: 210px; }
+.track-card .minimap { aspect-ratio: 3 / 2; }
+.minimap { display: block; width: 100%; border-radius: 10px; }
+.kwarn { padding: 6px 10px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 13px; }

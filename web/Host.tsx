@@ -3,6 +3,7 @@ import { dayStr, slotLabel, type Player, type QuizSummary } from "../src/shared"
 import { api, confetti, frDay, sfx, toast, useCountdown, useGame } from "./lib";
 import { ApplauseMeter, PowerLine, ShellBanner } from "./fun";
 import { HuntLive } from "./hunt";
+import { KartLive } from "./kart/KartLive";
 import { RaceLive } from "./race";
 import { AdminGate, Avatar, FloatingReactions, Podium, QHead, RevealPanel, Shape, Timer, Visual } from "./ui";
 
@@ -81,7 +82,7 @@ function Host() {
       <div className={`screen stage${s?.question?.type === "music" && (s.phase === "question" || s.phase === "reveal") ? " music" : ""}`}>
         {!s || s.phase === "idle" ? <IdleScreen />
           : s.phase === "lobby" ? <LobbyScreen s={s} />
-          : s.phase === "question" ? <QuestionScreen s={s} offset={g.offset} />
+          : s.phase === "question" ? <QuestionScreen s={s} offset={g.offset} onKart={g.onKart} />
           : s.phase === "reveal" ? (
             <>
               <QHead s={s} right={<span className="eyebrow">Réponse révélée</span>} />
@@ -126,7 +127,7 @@ function LobbyScreen({ s }: { s: NonNullable<ReturnType<typeof useGame>["state"]
   );
 }
 
-function QuestionScreen({ s, offset }: { s: NonNullable<ReturnType<typeof useGame>["state"]>; offset: { current: number } }) {
+function QuestionScreen({ s, offset, onKart }: { s: NonNullable<ReturnType<typeof useGame>["state"]>; offset: { current: number }; onKart: ReturnType<typeof useGame>["onKart"] }) {
   const q = s.question!;
   const { left, frac } = useCountdown(s, offset);
   return (
@@ -145,6 +146,8 @@ function QuestionScreen({ s, offset }: { s: NonNullable<ReturnType<typeof useGam
         </div>
       ) : q.type === "hunt" ? (
         <HuntLive s={s} />
+      ) : q.type === "kart" ? (
+        <KartLive s={s} onKart={onKart} offset={offset} />
       ) : q.type === "race" ? (
         <RaceLive s={s} />
       ) : q.type === "closest" ? (

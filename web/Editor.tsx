@@ -3,6 +3,7 @@ import { MAX_BONUS, slotLabel, TYPES, TYPE_LABEL, upcomingWeekdays, weekday, typ
 import { api, frDay, resizeImage, toast } from "./lib";
 import { SubmissionInbox } from "./fun";
 import { HuntEditor, HuntPreview } from "./hunt";
+import { KartEditor, KartPreview, KART_TIMES } from "./kart/KartEditor";
 import { RaceEditor, RacePreview } from "./race";
 import { SCENES } from "../src/scenes";
 import { AdminGate, Shape, Visual } from "./ui";
@@ -14,7 +15,6 @@ export function EditorPage() {
 type Draft = { theme: string; status: QuizStatus; questions: Question[] };
 const STYLES = ["Piano instru", "Guitare", "Chanté", "Kazoo", "Version opéra", "Fredonné", "À l'envers"];
 const TIMES = [10, 15, 20, 30, 45, 60, 75, 90];
-const KART_TIMES = [120, 150, 180, 210, 240];
 const tmpId = () => Math.random().toString(36).slice(2, 10);
 
 const defaultTheme = (day: string, slot = 0) => slot ? "Quiz bonus" : ({ 3: "Mercredi musical", 5: "Vendredi fou" } as Record<number, string>)[weekday(day)] ?? "Quiz du matin";
@@ -205,7 +205,7 @@ function Editor() {
                     </div>
                   )}
 
-                  {q.type === "kart" ? null : q.type === "race" ? <RaceEditor q={q} patchData={patchData} /> : q.type === "hunt" ? <HuntEditor q={q} patchData={patchData} onPickImage={(f) => void upload(f, "image")} /> : <Answers q={q} patchData={patchData} upload={upload} />}
+                  {q.type === "kart" ? <KartEditor q={q} patchData={patchData} /> : q.type === "race" ? <RaceEditor q={q} patchData={patchData} /> : q.type === "hunt" ? <HuntEditor q={q} patchData={patchData} onPickImage={(f) => void upload(f, "image")} /> : <Answers q={q} patchData={patchData} upload={upload} />}
 
                   <div className="field"><span className="flabel">Chrono</span>
                     <div className="types">{(q.type === "kart" ? KART_TIMES : TIMES).map((t) => <button key={t} className="type" aria-pressed={q.timeLimit === t} onClick={() => patchQ((x) => ({ ...x, timeLimit: t }))}>{t} s</button>)}</div></div>
@@ -321,7 +321,9 @@ function Preview({ q }: { q: Question }) {
       <div className="pv-head"><span className="pill">{TYPE_LABEL[q.type]}</span><span className="mono small">{q.timeLimit} s{q.doublePoints ? " · ×2" : ""}</span></div>
       {!["hunt", "race", "kart"].includes(q.type) && <Visual q={q} zoom={q.type === "zoom" ? 2.6 : 1} blur={q.type === "zoom" ? 2 : 0} tag={q.type === "music" ? "Matt · en direct" : undefined} />}
       <p className="prompt">{q.prompt || "Ta question ici"}</p>
-      {q.type === "race" ? (
+      {q.type === "kart" ? (
+        <KartPreview q={q} />
+      ) : q.type === "race" ? (
         <RacePreview q={q} />
       ) : q.type === "hunt" ? (
         <HuntPreview q={q} />
