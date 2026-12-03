@@ -34,7 +34,7 @@ export interface TrackGeom {
 }
 
 const STEP = 2;          // m entre deux échantillons
-const CURB = 1.5;        // largeur de la bordure
+export const CURB = 1.5; // largeur de la bordure (m)
 const OFF_ROAD = 14;     // largeur du hors-piste avant le mur
 
 // Petit générateur pseudo-aléatoire à graine fixe : le décor est le même partout.

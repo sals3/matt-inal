@@ -5,6 +5,7 @@ import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartL
 import { applyHit, applyOwnItem, OWN_SHOT_GRACE_MS, SHOT, initShot, itemTier, rollItem, stepShot } from "./kart/items";
 import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
+import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
 import type { ItemKind, KartEvent, KartId, Player, QData, Question, ServerMsg, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
@@ -1026,5 +1027,69 @@ describe("la course côté serveur", () => {
     expect(k.race.selfState(leader)!.fx & FX.SPIN).toBe(FX.SPIN);
     tickFor(k, 500);
     expect(kevs(k, from).filter((e) => e.k === "hit")).toHaveLength(1);
+  });
+});
+
+describe("la caméra derrière le kart (fonctions pures)", () => {
+  const W = 1280, H = 720;
+  const kart = { x: 30, y: -12, a: 0.7 };
+  const cam = chaseCam(kart, W, H);
+  const fwd = (c: typeof cam, d: number, right = 0) =>
+    [c.x + Math.cos(c.a) * d - Math.sin(c.a) * right, c.y + Math.sin(c.a) * d + Math.cos(c.a) * right] as const;
+
+  test("un point 20 m devant la caméra, centré : au milieu de l'écran, sous l'horizon", () => {
+    const p = toScreen(cam, ...fwd(cam, 20))!;
+    expect(p).not.toBeNull();
+    expect(p.sx).toBeCloseTo(W / 2, 3);
+    expect(p.sy).toBeGreaterThan(cam.horizon);
+    expect(p.depth).toBeCloseTo(20, 6);
+  });
+  test("plus loin : plus petit et plus près de l'horizon", () => {
+    const near = toScreen(cam, ...fwd(cam, 20))!, far = toScreen(cam, ...fwd(cam, 60))!;
+    expect(far.scale).toBeLessThan(near.scale);
+    expect(far.sy).toBeLessThan(near.sy);
+    expect(far.sy).toBeGreaterThan(cam.horizon);
+  });
+  test("un point derrière la caméra (ou collé dessus) : null", () => {
+    expect(toScreen(cam, ...fwd(cam, -5))).toBeNull();
+    expect(toScreen(cam, ...fwd(cam, 0.01))).toBeNull();
+  });
+  test("la ligne juste sous l'horizon est plus loin que celle du bas de l'écran", () => {
+    const dist = (r: { x0: number; y0: number; x1: number; y1: number }) => Math.hypot((r.x0 + r.x1) / 2 - cam.x, (r.y0 + r.y1) / 2 - cam.y);
+    const top = rowToWorld(cam, cam.horizon + 1)!, bottom = rowToWorld(cam, cam.h2 - 1)!;
+    expect(dist(top)).toBeGreaterThan(dist(bottom));
+    expect(rowToWorld(cam, cam.horizon)).toBeNull();
+    // les bouts de la ligne retombent sur les bords de l'écran
+    const l = toScreen(cam, bottom.x0, bottom.y0)!, r = toScreen(cam, bottom.x1, bottom.y1)!;
+    expect(l.sx).toBeCloseTo(0, 3); expect(r.sx).toBeCloseTo(W, 3); expect(l.sy).toBeCloseTo(cam.h2 - 1, 3);
+  });
+  test("sens : un point à droite du pilote est à droite de l'écran (a = 0 et a = π/2)", () => {
+    for (const a of [0, Math.PI / 2]) {
+      const k = { x: 0, y: 0, a }, c = chaseCam(k, W, H);
+      // 20 m devant le kart, 5 m à sa droite : droite = (−sin a, cos a)
+      const p = toScreen(c, k.x + Math.cos(a) * 20 - Math.sin(a) * 5, k.y + Math.sin(a) * 20 + Math.cos(a) * 5)!;
+      expect(p.sx).toBeGreaterThan(W / 2);
+      const q = toScreen(c, k.x + Math.cos(a) * 20 + Math.sin(a) * 5, k.y + Math.sin(a) * 20 - Math.cos(a) * 5)!;
+      expect(q.sx).toBeLessThan(W / 2);
+    }
+  });
+  test("le kart suivi est dans le tiers du bas, environ un cinquième de la largeur", () => {
+    const p = toScreen(cam, kart.x, kart.y)!;
+    expect(p.sx).toBeCloseTo(W / 2, 3);
+    expect(p.sy).toBeGreaterThan((H * 2) / 3); expect(p.sy).toBeLessThan(H);
+    expect(1.8 * p.scale).toBeGreaterThan(W / 6); expect(1.8 * p.scale).toBeLessThan(W / 4);
+  });
+  test("viewOf : 0 de dos, 2 vers la droite de l'écran, 4 de face, 6 vers la gauche, bouclage à ±π", () => {
+    expect(viewOf(0, 0)).toBe(0);
+    expect(viewOf(0, Math.PI / 2)).toBe(2);
+    expect(viewOf(0, Math.PI)).toBe(4);
+    expect(viewOf(0, -Math.PI)).toBe(4);
+    expect(viewOf(0, -Math.PI / 2)).toBe(6);
+    expect(viewOf(1, 1 + Math.PI / 4)).toBe(1);
+    expect(viewOf(1, 1 - Math.PI / 4)).toBe(7);
+    expect(viewOf(Math.PI - 0.1, -Math.PI + 0.1)).toBe(0);   // de part et d'autre de ±π : même direction
+    expect(viewOf(-Math.PI + 0.1, Math.PI - 0.1)).toBe(0);
+    expect(viewOf(0.3, 0.3 + 4 * Math.PI)).toBe(0);
+    expect(viewOf(0, Math.PI / 8 - 0.01)).toBe(0); expect(viewOf(0, Math.PI / 8 + 0.01)).toBe(1);
   });
 });
