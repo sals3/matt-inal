@@ -477,13 +477,13 @@ export class KartRace {
   }
 
   /**
-   * Un tir qui touche un bot (même rayon que dans les navigateurs, sauf son lanceur : sparesOwner) est toujours
-   * consommé ; il ne compte que si le coup porte (ni étoile ni bouclier).
+   * Un tir qui touche un bot (même rayon et même règle du lanceur que dans les navigateurs : sparesOwner, appelé à
+   * chaque pas, arme le tir de son bot) est toujours consommé ; il ne compte que si le coup porte (ni étoile ni bouclier).
    */
   private shotOnBots(s: LiveShot, now: number): void {
     for (const r of this.racers.values()) {
       if (!r.bot || r.finishedAt !== undefined) continue;
-      if (sparesOwner(s, r.id)) continue;
+      if (sparesOwner(s, r.id, r)) continue;
       if (Math.hypot(s.sim.x - r.x, s.sim.y - r.y) > SHOT.hitRadius) continue;
       if (this.hitBot(r, s.shot.kind, now)) { this.removeShot(s.shot.id, r.id); this.strike(s.shot.owner, r.id, s.shot.kind); }
       else this.removeShot(s.shot.id);

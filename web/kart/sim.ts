@@ -68,12 +68,13 @@ export function interpolate(buf: readonly Snapshot[], t: number): Map<string, Se
 }
 
 /**
- * Un tir me touche-t-il? À moins de SHOT.hitRadius ; mes propres tirs m'épargnent (sparesOwner : un temps, ou toujours
- * pour le chou de Bruxelles chercheur) ; un tir déjà paré (bouclier, étoile) passe à travers mon kart.
+ * Un tir me touche-t-il? À moins de SHOT.hitRadius ; mes propres tirs m'épargnent (sparesOwner, la même règle que pour
+ * les bots au serveur : tant qu'ils ne se sont pas éloignés de moi, et toujours pour le chou de Bruxelles chercheur) ;
+ * un tir déjà paré (bouclier, étoile) passe à travers mon kart. Appelé à chaque pas du tir : c'est ce qui l'arme.
  */
 export function shotHitsMe(live: LiveShot, me: { x: number; y: number }, myId: string, ignored: ReadonlySet<string>): boolean {
   if (ignored.has(live.shot.id)) return false;
-  if (sparesOwner(live, myId)) return false;
+  if (sparesOwner(live, myId, me)) return false;
   return Math.hypot(live.sim.x - me.x, live.sim.y - me.y) < SHOT.hitRadius;
 }
 

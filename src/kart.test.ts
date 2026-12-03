@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { gridSlot, pointAt, project, surface, trackGeom, wallDist } from "./kart/track";
 import { FX, KARTS, kartFx, newKart, PAD, padBoost, startBoost, stepKart, type Input, type KartPhys } from "./kart/physics";
 import { advanceLap, COUNTDOWN_MS, FINISH_GRACE_MS, GARAGE_MS, isFinished, kartLaps, kartWindowMs, progress, rankIds, raceFraction, startLap, type KartRun, type LapState } from "./kart/rules";
-import { advanceShot, applyHit, applyOwnItem, liveShot, OWN_SHOT_GRACE_MS, SHOT, SHOT_STEP_MS, initShot, itemTier, rollItem, stepShot, type LiveShot } from "./kart/items";
+import { advanceShot, applyHit, applyOwnItem, liveShot, OWN_CLEAR, SHOT, SHOT_STEP_MS, initShot, itemTier, rollItem, stepShot, type LiveShot } from "./kart/items";
 import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
@@ -273,7 +273,7 @@ describe("effets des objets (purs)", () => {
     expect(applyHit(st, "meatball", 2000)).toBe(false);   // le bouclier prend alors le coup
     expect(applyHit(st, "meatball", 2000)).toBe(true);
   });
-  test("délai de grâce d'un tir sur son propre lanceur", () => { expect(OWN_SHOT_GRACE_MS).toBeGreaterThanOrEqual(400); expect(OWN_SHOT_GRACE_MS).toBeLessThanOrEqual(800); });
+  test("R32 : un tir ne touche son lanceur qu'après s'en être éloigné de plus de hitRadius + 1 m", () => { expect(OWN_CLEAR).toBe(SHOT.hitRadius + 1); });
 });
 
 describe("les bots", () => {
@@ -1057,7 +1057,7 @@ describe("la course côté serveur", () => {
     expect(kevs(k, from).filter((e) => e.k === "hit")).toHaveLength(1);   // une seule fois
   });
 
-  test("la boulette d'un bot ne le touche pas au départ (délai de grâce), elle part vers l'avant s'il y a un kart à moins de 40 m", () => {
+  test("la boulette d'un bot ne le touche pas au départ (pas encore éloignée de lui), elle part vers l'avant s'il y a un kart à moins de 40 m", () => {
     const k = withBots(["a"]);
     const bot = k.race.publicState().order[2]!;           // 3e case : des karts juste devant
     priv(k).racers.get(bot)!.item = "meatball"; priv(k).racers.get(bot)!.n = 1;
@@ -1073,7 +1073,7 @@ describe("la course côté serveur", () => {
     expect(k.race.selfState(bot)!.fx & FX.SPIN).toBe(0);
   });
 
-  test("le chou de Bruxelles chercheur d'un bot ne le touche jamais, même après le délai de grâce (sa boulette, si)", () => {
+  test("R32 : le chou de Bruxelles chercheur d'un bot ne le touche jamais ; sa boulette, si, une fois qu'elle s'est éloignée de lui", () => {
     for (const kind of ["sprout", "meatball"] as const) {
       const k = withBots(["a"]);
       const bot = k.race.publicState().order[2]!, r = priv(k).racers.get(bot)!;
@@ -1081,9 +1081,13 @@ describe("la course côté serveur", () => {
       priv(k).bots.get(bot)!.useAt = 0;
       tickFor(k, 1000 / 30);
       const live = [...(k.race as unknown as { shots: Map<string, LiveShot> }).shots.values()].find((s) => s.shot.owner === bot)!;
-      live.sim.age = OWN_SHOT_GRACE_MS + 1000; live.sim.x = r.x; live.sim.y = r.y; live.sim.a = r.a;   // revenu sur lui
-      const from = k.log.msgs.length;
-      tickFor(k, 1000 / 30);
+      expect(live.armed).toBe(false);                       // partie de son nez : pas encore éloignée de lui
+      const side = r.a + Math.PI / 2, from = k.log.msgs.length;   // vers le hors-piste, côté droit : personne là
+      live.sim.x = r.x + Math.cos(side) * 10; live.sim.y = r.y + Math.sin(side) * 10; live.sim.a = side;   // s'éloigne de lui
+      tickFor(k, 40);                                       // au moins un pas de tir (sparesOwner l'arme au serveur)
+      expect(live.armed).toBe(kind === "meatball");
+      live.sim.x = r.x; live.sim.y = r.y; live.sim.a = r.a;   // puis revient sur lui
+      tickFor(k, 40);
       expect(kevs(k, from).filter((e) => e.k === "hit" && e.to === bot)).toHaveLength(kind === "sprout" ? 0 : 1);
     }
   });
@@ -1234,7 +1238,7 @@ describe("le client de course (fonctions pures)", () => {
     expect(interpolate(buf, 1066 + 1000).get("a")!.x).toBeCloseTo(2 + 20 * 0.15, 6);
     expect(interpolate([], 1000).size).toBe(0);
   });
-  test("un tir me touche : rayon SHOT.hitRadius, mes tirs m'épargnent pendant le délai de grâce, un tir paré passe à travers", () => {
+  test("un tir me touche : rayon SHOT.hitRadius, un tir paré passe à travers ; le mien seulement une fois éloigné de moi (R32)", () => {
     const g = trackGeom("cafeteria"), p = pointAt(g, 50);
     const live = liveShot({ id: "s1", kind: "meatball", owner: "b", x: p.x, y: p.y, a: p.a, at: 0 }, g);
     const none = new Set<string>();
@@ -1242,16 +1246,64 @@ describe("le client de course (fonctions pures)", () => {
     expect(shotHitsMe(live, { x: p.x + SHOT.hitRadius + 0.1, y: p.y }, "a", none)).toBe(false);
     expect(shotHitsMe(live, p, "a", new Set(["s1"]))).toBe(false);
     const mine = liveShot({ id: "s2", kind: "meatball", owner: "a", x: p.x, y: p.y, a: p.a, at: 0 }, g);
+    mine.sim.age = 5000;                                   // vieille, mais jamais éloignée de moi : pas d'heure de grâce
     expect(shotHitsMe(mine, p, "a", none)).toBe(false);
-    mine.sim.age = OWN_SHOT_GRACE_MS;
+    const behind = { x: p.x - Math.cos(p.a) * 6, y: p.y - Math.sin(p.a) * 6 };
+    expect(shotHitsMe(mine, behind, "a", none)).toBe(false);   // 6 m devant moi, elle s'éloigne : maintenant armée
     expect(shotHitsMe(mine, p, "a", none)).toBe(true);
+    // Loin DERRIÈRE moi en me fonçant dessus (partie d'une position en retard) : pas armée pour autant.
+    const late = liveShot({ id: "s4", kind: "meatball", owner: "a", x: p.x, y: p.y, a: p.a, at: 0 }, g);
+    const ahead = { x: p.x + Math.cos(p.a) * 6, y: p.y + Math.sin(p.a) * 6 };
+    expect(shotHitsMe(late, ahead, "a", none)).toBe(false);
+    expect(shotHitsMe(late, p, "a", none)).toBe(false);
+    // Le sirop : armé dès que je m'en suis éloigné ; si je recule dedans ensuite, il me colle.
+    const syrup = liveShot({ id: "s5", kind: "syrup", owner: "a", x: p.x, y: p.y, a: p.a, at: 0 }, g);
+    expect(shotHitsMe(syrup, p, "a", none)).toBe(false);
+    expect(shotHitsMe(syrup, ahead, "a", none)).toBe(false);
+    expect(shotHitsMe(syrup, p, "a", none)).toBe(true);
   });
-  test("mon chou de Bruxelles chercheur ne me touche jamais, même après le délai de grâce (il vise un rival que je vois en retard)", () => {
+  test("mon chou de Bruxelles chercheur ne me touche jamais, même éloigné puis revenu (il vise un rival que je vois en retard)", () => {
     const g = trackGeom("cafeteria"), p = pointAt(g, 50);
     const mine = liveShot({ id: "s3", kind: "sprout", owner: "a", target: "b", x: p.x, y: p.y, a: p.a, at: 0 }, g);
-    mine.sim.age = OWN_SHOT_GRACE_MS + 2000;
+    expect(shotHitsMe(mine, { x: p.x - 10, y: p.y }, "a", new Set())).toBe(false);
     expect(shotHitsMe(mine, p, "a", new Set())).toBe(false);
     expect(shotHitsMe(mine, p, "b", new Set())).toBe(true);
+  });
+  test("R32 : ma boulette ne me touche jamais quand je file, même partie d'une position que le serveur avait reçue en retard", () => {
+    const g = trackGeom("cafeteria"), none = new Set<string>();
+    // Je roule sur la ligne centrale (la grande ligne droite du départ) et j'appuie à T = 0 (heure serveur). Le serveur
+    // la fait partir de ma dernière position acceptée (vieille de `a` ms) à l'heure L (latence aller) ; je la reçois à 2L.
+    for (const v of [28, 39.2, 42, 46]) for (const L of [0, 20, 50, 80, 120]) for (const a of [0, 50, 100]) {
+      const at = (t: number) => pointAt(g, 10 + (v * t) / 1000), spawn = at(-a);
+      const live = liveShot({ id: "s", kind: "meatball", owner: "me", x: spawn.x, y: spawn.y, a: spawn.a, at: L }, g);
+      let hit = false, closest = Infinity;
+      for (let now = 2 * L; now < 2600 && !hit; now += 1000 / 60) {   // assez longtemps pour qu'elle me dépasse
+        const me = at(now);
+        advanceShot(live, now, g, () => undefined, () => {
+          closest = Math.min(closest, Math.hypot(live.sim.x - me.x, live.sim.y - me.y));
+          return (hit = shotHitsMe(live, me, "me", none));
+        });
+      }
+      expect({ v, L, a, hit }).toEqual({ v, L, a, hit: false });
+      expect(live.armed).toBe(true);                        // elle m'a dépassé, puis s'est éloignée devant
+      expect(closest).toBeLessThan(OWN_CLEAR);              // elle me frôle (la piste tourne un peu : pas toujours en plein centre)
+      if (v === 42 && L === 50 && a === 50) expect(closest).toBeLessThan(SHOT.hitRadius);   // le cas de la revue : en plein dedans
+    }
+  });
+  test("R32 : ma boulette lancée vers l'arrière, qui revient d'un rebond après s'être éloignée, me touche", () => {
+    const g = trackGeom("cafeteria"), c = pointAt(g, 60), none = new Set<string>();
+    const back = c.a + Math.PI / 2;                          // arrêté de travers : l'arrière vers le mur
+    const live = liveShot({ id: "s", kind: "meatball", owner: "me", x: c.x, y: c.y, a: back, at: 0 }, g);
+    let hit = false, far = 0;
+    for (let now = 0; now < 2000 && !hit; now += 1000 / 60) {
+      advanceShot(live, now, g, () => undefined, () => {
+        far = Math.max(far, Math.hypot(live.sim.x - c.x, live.sim.y - c.y));
+        return (hit = shotHitsMe(live, c, "me", none));
+      });
+    }
+    expect(far).toBeGreaterThan(OWN_CLEAR);
+    expect(live.sim.bounces).toBe(1);
+    expect(hit).toBe(true);
   });
   test("bousculé par un kart au sucre à moins de 2 m (une fois par kart, jamais par soi-même)", () => {
     const me = { x: 0, y: 0 };

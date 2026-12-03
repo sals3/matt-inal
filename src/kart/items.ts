@@ -91,11 +91,14 @@ export function stepShot(sim: ShotSim, shot: Shot, dt: number, g: TrackGeom, tar
   if (++sim.bounces >= MAX_BOUNCES) sim.alive = false;
 }
 
-/** Un tir en jeu, simulé jusqu'à `t` = shot.at + k × SHOT_STEP_MS (heure serveur). */
-export interface LiveShot { shot: Shot; sim: ShotSim; t: number }
+/**
+ * Un tir en jeu, simulé jusqu'à `t` = shot.at + k × SHOT_STEP_MS (heure serveur). `armed` : vu par CET observateur, le
+ * tir s'est déjà éloigné de son lanceur (sparesOwner) ; chaque navigateur et le serveur ont leur propre copie.
+ */
+export interface LiveShot { shot: Shot; sim: ShotSim; t: number; armed: boolean }
 
 export function liveShot(shot: Shot, g: TrackGeom): LiveShot {
-  return { shot, sim: initShot(shot, g), t: shot.at };
+  return { shot, sim: initShot(shot, g), t: shot.at, armed: false };
 }
 
 /**
@@ -112,15 +115,28 @@ export function advanceShot(live: LiveShot, now: number, g: TrackGeom, targetOf:
   }
 }
 
-/** Un tir ne touche jamais son propre lanceur pendant ce délai (il part de son nez) : serveur et navigateurs. */
-export const OWN_SHOT_GRACE_MS = 600;
+/** m : un tir ne touche son lanceur qu'après s'être éloigné de lui, une fois, de plus que ça (R32). */
+export const OWN_CLEAR = SHOT.hitRadius + 1;
 
 /**
- * Ce tir épargne-t-il ce kart parce que c'est le sien? Pendant OWN_SHOT_GRACE_MS ; le chou de Bruxelles chercheur,
- * toujours : il fonce sur un rival que le lanceur voit en retard, donc parfois juste derrière lui (et revient sur lui).
+ * Ce tir épargne-t-il ce kart parce que c'est le sien? Le navigateur (pour son kart) et le serveur (pour ses bots)
+ * l'appellent à chaque pas avec la position du kart : c'est aussi ce qui arme le tir.
+ * - Le chou de Bruxelles chercheur : toujours (il fonce sur un rival que le lanceur voit en retard, donc parfois juste
+ *   derrière lui, et revient sur lui).
+ * - La boulette et le sirop : tant qu'ils ne se sont pas, une fois, éloignés de lui de plus de OWN_CLEAR m (sans heure
+ *   de grâce : la latence n'y change rien). La boulette doit en plus être DEVANT lui dans son sens de marche : partie
+ *   de la dernière position que le serveur avait acceptée, elle naît jusqu'à 5 m derrière un kart qui file et doit le
+ *   dépasser avant de compter. Lancée vers l'arrière, elle s'arme en s'éloignant ; revenue d'un rebond, elle touche.
  */
-export function sparesOwner(live: LiveShot, id: string): boolean {
-  return live.shot.owner === id && (live.shot.kind === "sprout" || live.sim.age < OWN_SHOT_GRACE_MS);
+export function sparesOwner(live: LiveShot, id: string, pos: { x: number; y: number }): boolean {
+  if (live.shot.owner !== id) return false;
+  if (live.shot.kind === "sprout") return true;
+  if (!live.armed) {
+    const dx = live.sim.x - pos.x, dy = live.sim.y - pos.y;
+    const ahead = live.shot.kind !== "meatball" || dx * Math.cos(live.sim.a) + dy * Math.sin(live.sim.a) > 0;
+    if (ahead && Math.hypot(dx, dy) > OWN_CLEAR) live.armed = true;
+  }
+  return !live.armed;
 }
 
 /** L'effet local d'un objet qu'on utilise : piment (et trio, un à la fois), laitue, sucre. Le reste est un tir ou une attaque. */
