@@ -128,9 +128,10 @@ function KartRaceLive({ s, kp, onKart, now }: { s: PublicState; kp: KartPublic; 
 
 /** Révélation : le classement final, bots compris (🤖), avec temps ou progression et points. */
 export function KartReveal({ s, meId }: { s: PublicState; meId?: string }): JSX.Element {
-  const r = s.reveal!, kp = s.kart;
-  const final = kp?.final ?? [];
-  if (!kp || !final.length) return <p className="muted">Le classement arrive…</p>;
+  const r = s.reveal!, kp = s.kart, final = kp?.final;
+  if (!kp || !final) return <p className="muted">Le classement arrive…</p>;
+  // Révélé pendant le garage : la grille ne s'est jamais formée, personne n'a pris la piste.
+  if (!final.length) return <p className="muted">🏁 Course annulée avant le départ : personne n'a pris la piste.</p>;
   return (
     <ol className="kreveal">
       {final.map((f) => {

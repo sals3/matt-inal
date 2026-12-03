@@ -23,8 +23,10 @@ export function KartGame({ q, s, me, offset, done, send, trySend, onKart }: Prop
   const kp = s.kart;
   useEffect(() => onKart((m) => client.message(m)), [onKart, client]);
   useEffect(() => { client.update(s, done); }, [client, s, done]);
-  // La texture du sol et le panorama se construisent pendant le garage (une fois l'écran du garage affiché).
-  useEffect(() => { const t = setTimeout(() => void prepareTrack(trackOf(q)), 400); return () => clearTimeout(t); }, [q]);
+  // La texture du sol et le panorama se construisent pendant le garage (une fois l'écran du garage affiché). Dépend de la
+  // piste (une chaîne), pas de `q` : chaque état diffusé refait l'objet, et repousserait la préparation jusqu'aux feux.
+  const track = trackOf(q);
+  useEffect(() => { const t = setTimeout(() => void prepareTrack(track), 400); return () => clearTimeout(t); }, [track]);
 
   if (!kp) return <p className="muted">Le Grand Prix se prépare…</p>;
   if (now < kp.go - COUNTDOWN_MS) {

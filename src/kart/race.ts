@@ -29,7 +29,6 @@ const KART_IDS = Object.keys(KARTS) as KartId[];
 const TICK_MS = 1000 / 30;     // 30 tics par seconde, un instantané sur deux (15/s)
 const POS_MIN_MS = 40;         // au plus une position par 40 ms
 const POS_SLACK = 3;           // m tolérés en plus de VMAX_ABS × dt
-const READY_MIN_MS = 3000;     // tout le monde prêt : jamais de feu vert avant startedAt + 3 s
 const LAP_STEP = 20;           // m : un long déplacement accepté est compté par pas d'au plus 20 m (points de passage)
 const BOX_REACH = 8;           // m : une boîte se ramasse à au plus 8 m de la dernière position acceptée
 const BOX_AGAIN_MS = 3000;     // la même boîte, pour le même pilote : pas avant 3 s
@@ -335,7 +334,7 @@ export class KartRace {
   private checkReady(now: number): void {
     const present = [...this.entries].filter(([id]) => !this.gone.has(id));
     if (!present.length || !present.every(([, e]) => e.ready)) return;
-    this.go = Math.min(this.go, Math.max(now + COUNTDOWN_MS, this.o.startedAt + READY_MIN_MS));
+    this.go = Math.min(this.go, now + COUNTDOWN_MS);
     this.sync(now);
   }
 
