@@ -7,8 +7,11 @@ import { BOT_NAMES, newBot, stepBot } from "./kart/bots";
 import { KartRace } from "./kart/race";
 import { chaseCam, rowToWorld, toScreen, viewOf } from "../web/kart/camera";
 import { isKartArt } from "./kart/art";
-import { interpolate, keyAction, lapShown, leaderToWatch, lights, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
-import type { ItemKind, KartEvent, KartId, KartSnap, Player, QData, Question, ServerMsg, Shot } from "./shared";
+import { driveInput, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, NEAR_FADE, NEAR_GONE, placeLabel, pushSnap, resumeLap, roulette, ROULETTE_MS, shotHitsMe, sugarBump, type Snapshot } from "../web/kart/sim";
+import { createEngine } from "../web/kart/audio";
+import { RaceClient } from "../web/kart/client";
+import { wsSend } from "../web/lib";
+import type { ClientMsg, ItemKind, KartEvent, KartId, KartSnap, Player, PublicState, QData, Question, ServerMsg, Shot } from "./shared";
 
 describe.each(["cafeteria", "cabane"] as const)("piste %s", (id) => {
   const g = trackGeom(id);
@@ -1256,5 +1259,110 @@ describe("le client de course (fonctions pures)", () => {
     expect(seen.size).toBeGreaterThan(4);
     expect(ROULETTE_MS).toBe(1500);
     expect(roulette("pie", 1000, 1000 + ROULETTE_MS)).toEqual({ emoji: "🥧", done: true });
+  });
+});
+
+describe("le client de course : décor, tactile, moteur, envois", () => {
+  test("nearFade : pâlit entre NEAR_FADE et NEAR_GONE m, retire plus près, sans jamais modifier les sprites reçus", () => {
+    const cam = chaseCam({ x: 0, y: 0, a: 0 }, 1280, 720);
+    const alphas: number[] = [];
+    const at = (depth: number) => ({ x: cam.x + depth, y: 0, size: 4, draw: (c: CanvasRenderingContext2D) => { alphas.push(c.globalAlpha); } });
+    const decor = [at(10), at(3.25), at(1)];          // le décor : construit une fois, repassé à chaque image
+    const draws = decor.map((d) => d.draw);
+    const f = (3.25 - NEAR_GONE) / (NEAR_FADE - NEAR_GONE);
+    for (let frame = 0; frame < 3; frame++) {
+      const out = nearFade(decor, cam);
+      expect(out.length).toBe(2);
+      alphas.length = 0;
+      for (const sp of out) sp.draw({ globalAlpha: 1 } as CanvasRenderingContext2D, 40, 0);
+      expect(alphas[0]).toBe(1);
+      expect(alphas[1]).toBeCloseTo(f, 9);            // pâli une fois, pas f², f³… d'une image à l'autre
+    }
+    expect(decor.map((d) => d.draw)).toEqual(draws);
+  });
+
+  test("driveInput : au tactile l'accélérateur reste enfoncé, le patinage le relâche, clavier et boutons s'additionnent", () => {
+    const none: Input = { up: false, down: false, left: false, right: false, drift: false }, off = { left: false, right: false, drift: false };
+    expect(driveInput(none, off, false, 0, 0).up).toBe(false);
+    expect(driveInput(none, off, true, 0, 0).up).toBe(true);
+    expect(driveInput({ ...none, up: true }, off, false, 500, 800).up).toBe(false);
+    expect(driveInput({ ...none, down: true }, { ...off, left: true }, true, 0, 0)).toEqual({ up: true, down: true, left: true, right: false, drift: false });
+  });
+
+  const me = { id: "me", name: "Moi", emoji: "🦊", color: "#C2255C", avatarId: null } as Player;
+  const q = { id: "q1", type: "kart", prompt: "GP", data: { track: "cafeteria", laps: 1, bots: false }, timeLimit: 240 } as unknown as Question;
+  const GO = 1_000_000;
+  const state = {
+    phase: "question", deadline: GO + 240_000,
+    kart: { track: "cafeteria", laps: 1, go: GO, entries: { me: { pilot: "poutine", kart: "lunch", ready: true } }, order: ["me"], finished: [], endAt: null, final: null },
+  } as unknown as PublicState;
+  // La boucle du client sans canvas : seulement la logique (montage, feu vert, pilotage), à 60 images/s.
+  const run = (c: RaceClient, from: number, to: number) => {
+    for (let t = from; t <= to; t += 1000 / 60) (c as unknown as { logic(n: number, t: number, dt: number, kp: unknown): void }).logic(t, t, 1 / 60, state.kart);
+  };
+  const kartOf = (c: RaceClient) => (c as unknown as { kart: KartPhys | null; stallUntil: number });
+
+  test("au tactile (écran tactile détecté), le kart part au feu vert sans toucher un bouton, sans patinage", () => {
+    const c = new RaceClient({ q, me, offset: { current: 0 }, send: () => true });
+    c.setTouch(true);
+    c.update(state, false);
+    run(c, GO - 2500, GO - 20);
+    expect(kartOf(c).kart!.v).toBe(0);              // sur la grille pendant les feux
+    run(c, GO, GO + 1000);
+    expect(kartOf(c).kart!.v).toBeGreaterThan(5);
+    expect(kartOf(c).stallUntil).toBeLessThanOrEqual(GO);
+  });
+
+  test("au clavier, sans toucher l'accélérateur, le kart reste sur la grille", () => {
+    const c = new RaceClient({ q, me, offset: { current: 0 }, send: () => true });
+    c.update(state, false);
+    run(c, GO - 2500, GO + 1000);
+    expect(kartOf(c).kart!.v).toBe(0);
+  });
+
+  function fakeAudio() {
+    type N = { kind: string; started: boolean; stopped: number | null };
+    const made: N[] = [];
+    const param = () => ({ value: 0, setTargetAtTime() {}, cancelScheduledValues() {} });
+    const node = (kind: string) => {
+      const n = { kind, started: false, stopped: null as number | null, frequency: param(), Q: param(), gain: param(), type: "", connect: (x: unknown) => x, start() { n.started = true; }, stop(t: number) { n.stopped = t; } };
+      made.push(n);
+      return n;
+    };
+    const ctx = { currentTime: 0, destination: {}, createOscillator: () => node("osc"), createGain: () => node("gain"), createBiquadFilter: () => node("filter") };
+    return { ctx: ctx as unknown as AudioContext, oscs: () => made.filter((n) => n.kind === "osc") };
+  }
+
+  test("le moteur s'arrête pour vrai (oscillateurs stoppés) à l'arrivée, son coupé ou onglet caché, et repart ensuite", () => {
+    const a = fakeAudio();
+    let sound = true, hidden = false;
+    const e = createEngine({ ctx: () => a.ctx, soundOn: () => sound, hidden: () => hidden });
+    const live = () => a.oscs().filter((o) => o.started && o.stopped === null).length;
+    e.set(20, false, true);
+    expect(live()).toBe(2);
+    e.set(20, false, false);                         // course finie : pas de nœuds à volume nul qui tournent
+    expect(live()).toBe(0);
+    e.set(20, false, true);
+    expect(live()).toBe(2);
+    hidden = true; e.set(20, false, true);
+    expect(live()).toBe(0);
+    hidden = false; e.set(20, false, true);
+    expect(live()).toBe(2);
+    sound = false; e.set(20, false, true);
+    expect(live()).toBe(0);
+    e.stop();
+    expect(a.oscs().length).toBe(6);
+  });
+
+  test("wsSend : socket fermé, rien ne part et pas de toast ; ouvert, le message part en JSON", () => {
+    const sent: string[] = [];
+    const ws = (readyState: number) => ({ readyState, send: (d: string) => sent.push(d) }) as unknown as WebSocket;
+    const m: ClientMsg = { t: "kpos", qid: "q1", x: 1, y: 2, a: 0, v: 3, fx: 0 };
+    expect(wsSend(null, m)).toBe(false);
+    expect(wsSend(ws(WebSocket.CONNECTING), m)).toBe(false);
+    expect(wsSend(ws(WebSocket.CLOSED), m)).toBe(false);
+    expect(sent).toEqual([]);
+    expect(wsSend(ws(WebSocket.OPEN), m)).toBe(true);
+    expect(JSON.parse(sent[0]!)).toEqual(m);
   });
 });

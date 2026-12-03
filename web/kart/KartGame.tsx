@@ -11,11 +11,12 @@ import { placeLabel } from "./sim";
 
 type Props = {
   q: Question; s: PublicState; me: Player; offset: { current: number }; done: boolean;
-  send: (m: ClientMsg) => void; onKart: ReturnType<typeof useGame>["onKart"];
+  send: (m: ClientMsg) => void; trySend: (m: ClientMsg) => boolean; onKart: ReturnType<typeof useGame>["onKart"];
 };
 
-export function KartGame({ q, s, me, offset, done, send, onKart }: Props): JSX.Element {
-  const [client] = useState(() => new RaceClient({ q, me, offset, send }));
+export function KartGame({ q, s, me, offset, done, send, trySend, onKart }: Props): JSX.Element {
+  // En course, les envois sont silencieux (≈ 15 positions/s) : hors ligne, le bandeau de Player.tsx suffit.
+  const [client] = useState(() => new RaceClient({ q, me, offset, send: trySend }));
   const [pick, setPick] = useState<Pick | null>(null);
   const now = useNow(200) + offset.current;
   const kp = s.kart;
@@ -44,6 +45,7 @@ function RaceView({ client }: { client: RaceClient }): JSX.Element {
     client.attach(canvas.current!, mini.current, setHud);
     return () => client.detach();
   }, [client]);
+  useEffect(() => { client.setTouch(touch); }, [client, touch]);   // accélération automatique dès le feu vert
   useEffect(() => {
     const on = () => setFull(document.fullscreenElement === stage.current);
     document.addEventListener("fullscreenchange", on);

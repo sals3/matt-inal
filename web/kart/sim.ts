@@ -6,6 +6,8 @@ import { ITEMS, OWN_SHOT_GRACE_MS, SHOT, type LiveShot } from "../../src/kart/it
 import { FX, type Input } from "../../src/kart/physics";
 import { advanceLap, COUNTDOWN_MS, startLap, type LapState } from "../../src/kart/rules";
 import type { TrackGeom } from "../../src/kart/track";
+import type { Cam } from "./camera";
+import type { SpriteDraw } from "./render";
 
 /** Les autres karts s'affichent avec ce retard (ms) : il y a presque toujours un instantané de chaque côté. */
 export const INTERP_MS = 100;
@@ -146,4 +148,32 @@ export function roulette(item: ItemKind, since: number, now: number): { emoji: s
   if (e >= ROULETTE_MS / 1000) return { emoji: ITEMS[item].emoji, done: true };
   const t = Math.max(0, e), b = 11 / (2 * (ROULETTE_MS / 1000));
   return { emoji: POOL[Math.floor(14 * t - b * t * t) % POOL.length]!, done: false };
+}
+
+/** Les touches du kart : clavier et boutons tactiles. Au tactile, l'accélérateur est toujours enfoncé ; rien pendant un patinage. */
+export function driveInput(keys: Input, touch: { left: boolean; right: boolean; drift: boolean }, touchMode: boolean, now: number, stallUntil: number): Input {
+  return {
+    up: (keys.up || touchMode) && now >= stallUntil,
+    down: keys.down,
+    left: keys.left || touch.left,
+    right: keys.right || touch.right,
+    drift: keys.drift || touch.drift,
+  };
+}
+
+/** Sous le bas de l'écran (≈ 6 m devant la caméra), un sprite s'efface entre NEAR_FADE et NEAR_GONE m de profondeur. */
+export const NEAR_FADE = 4.5, NEAR_GONE = 2;
+
+/**
+ * Un sprite collé sur la caméra (une boîte qu'on frôle, un arbre au bord) remplirait l'écran : pâli, puis retiré.
+ * Liste neuve, sprites pâlis copiés : ceux qu'on reçoit (le décor, construit une fois) ne sont jamais modifiés.
+ */
+export function nearFade(list: readonly SpriteDraw[], cam: Cam): SpriteDraw[] {
+  const ca = Math.cos(cam.a), sa = Math.sin(cam.a), out: SpriteDraw[] = [];
+  for (const sp of list) {
+    const f = ((sp.x - cam.x) * ca + (sp.y - cam.y) * sa - NEAR_GONE) / (NEAR_FADE - NEAR_GONE);
+    if (f >= 1) out.push(sp);
+    else if (f > 0) out.push({ ...sp, draw: (c, px, view) => { c.globalAlpha *= f; sp.draw(c, px, view); } });
+  }
+  return out;
 }

@@ -10,11 +10,11 @@ import { gridSlot, pointAt, project, trackGeom, TRACKS, type TrackGeom } from ".
 import { sfx, type KartMsg } from "../lib";
 import { createEngine } from "./audio";
 import { prebuildBackdrop } from "./backdrop";
-import { chaseCam, type Cam } from "./camera";
+import { chaseCam } from "./camera";
 import { buildFloor, drawSprites, drawWorld, type Floor, type SpriteDraw } from "./render";
 import {
-  INTERP_MS, interpolate, keyAction, lapShown, leaderToWatch, lights, pushSnap, resumeLap, roulette, shotHitsMe, sugarBump,
-  type Seen, type Snapshot,
+  driveInput, INTERP_MS, interpolate, keyAction, lapShown, leaderToWatch, lights, nearFade, pushSnap, resumeLap, roulette,
+  shotHitsMe, sugarBump, type Seen, type Snapshot,
 } from "./sim";
 import { drawBox, drawDecor, drawRacer, drawShot, PILOTS } from "./sprites";
 
@@ -31,8 +31,7 @@ const CAM_TURN = 5;            // la caméra rattrape l'angle du kart (1/s) : en
 const FINISH_SHOW_MS = 3500;   // « 🏁 2e! » en gros, puis vue spectateur
 const PIE_HIGH = 26;           // m : la tourtière tombe de là
 const HOP_MS = 260, HOP_M = 0.35;
-const LAP_TRUST_MS = 1500;
-const NEAR_FADE = 4.5, NEAR_GONE = 2;  // m de profondeur : les sprites trop près de la caméra s'effacent     // au-delà, le tour du serveur l'emporte sur le compte local
+const LAP_TRUST_MS = 1500;     // au-delà, le tour du serveur l'emporte sur le compte local
 const ROCKET = { ms: 1200, mul: 1.4 }, STALL_MS = 800;
 
 export type TouchAction = "left" | "right" | "drift" | "use";
@@ -148,7 +147,8 @@ export class RaceClient {
   private engine = createEngine();
   private seen = new Map<string, Seen>();
 
-  constructor(private o: { q: Question; me: Player; offset: { current: number }; send: (m: ClientMsg) => void }) {
+  /** `send` : envoi silencieux (hors ligne, rien ne part ; le bandeau « Connexion perdue » suffit, pas de toast par message). */
+  constructor(private o: { q: Question; me: Player; offset: { current: number }; send: (m: ClientMsg) => unknown }) {
     this.track = trackOf(o.q);
     this.g = trackGeom(this.track);
     this.laps = kartLaps(o.q);
@@ -206,7 +206,12 @@ export class RaceClient {
     } else if (ev.k === "finish" && ev.id === me) this.finished(ev.place);
   }
 
-  /** Boutons tactiles : accélération automatique dès le premier toucher. */
+  /** Écran tactile (détecté par KartGame, ou premier toucher) : l'accélérateur est automatique dès le feu vert. */
+  setTouch(on: boolean): void {
+    this.touchMode = on;
+  }
+
+  /** Boutons tactiles. */
   press(a: TouchAction, down: boolean): void {
     this.touchMode = true;
     if (a === "use") { if (down) this.use(false); return; }
@@ -222,6 +227,7 @@ export class RaceClient {
     addEventListener("keydown", this.onKey);
     addEventListener("keyup", this.onKey);
     addEventListener("blur", this.onBlur);
+    document.addEventListener("visibilitychange", this.onVisibility);
     this.lastT = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -232,6 +238,7 @@ export class RaceClient {
     removeEventListener("keydown", this.onKey);
     removeEventListener("keyup", this.onKey);
     removeEventListener("blur", this.onBlur);
+    document.removeEventListener("visibilitychange", this.onVisibility);
     this.onBlur();
     this.engine.stop();
     this.canvas = null; this.ctx = null; this.mini = null; this.onHud = null;
@@ -256,6 +263,13 @@ export class RaceClient {
     this.keys = { up: false, down: false, left: false, right: false, drift: false };
     this.touch = { left: false, right: false, drift: false };
     this.upSince = null;
+  };
+
+  // Onglet caché : requestAnimationFrame s'arrête, donc plus d'engine.set ; on coupe le moteur ici (il repart au retour).
+  private onVisibility = () => {
+    if (!document.hidden) return;
+    this.engine.stop();
+    this.onBlur();
   };
 
   /* ----- La boucle ----- */
@@ -353,13 +367,7 @@ export class RaceClient {
   }
 
   private drive(now: number, dt: number, k: KartPhys): void {
-    const inp: Input = {
-      up: (this.keys.up || this.touchMode) && now >= this.stallUntil,
-      down: this.keys.down,
-      left: this.keys.left || this.touch.left,
-      right: this.keys.right || this.touch.right,
-      drift: this.keys.drift || this.touch.drift,
-    };
+    const inp = driveInput(this.keys, this.touch, this.touchMode, now, this.stallUntil);
     padBoost(k, this.g, now);
     const n = Math.max(1, Math.ceil(dt / STEP));
     for (let i = 0; i < n; i++) stepKart(k, inp, dt / n, now, this.g, this.kartId);
@@ -523,7 +531,9 @@ export class RaceClient {
     const cam = chaseCam({ x: tgt.x, y: tgt.y, a: this.camA }, w, h);
     cam.focal *= 1 - 0.08 * this.fov;                  // turbo : le champ s'élargit, ça file
     drawWorld(c, cam, this.floor, this.g, now);
-    drawSprites(c, cam, nearFade(this.sprites(now, seen), cam, this.mode(now) === "race" ? this.kart : null));
+    const list = nearFade(this.sprites(now, seen), cam), mine = this.mySprite(now);
+    if (mine) list.push(mine);                         // mon kart, toujours à CAM_DIST devant : jamais pâli
+    drawSprites(c, cam, list);
     this.drawMini(seen);
   }
 
@@ -550,14 +560,6 @@ export class RaceClient {
         },
       });
     }
-    if (local) {
-      const k = this.kart!, fx = kartFx(k, now), hop = Math.max(0, 1 - (now - this.hopAt) / HOP_MS);
-      const color = this.colorOf(me, this.pilot), steer = this.steer;
-      list.push({
-        x: k.x, y: k.y, z: Math.sin(hop * Math.PI) * HOP_M, size: SPRITE_M.kart, heading: k.a,
-        draw: (c, px, view) => drawRacer(c, this.pilot, this.kartId, color, view, px, { fx, now, steer }),
-      });
-    }
     for (const p of this.pies) {
       const pos = p.to === me && local ? this.kart! : seen.get(p.to);
       if (!pos) continue;
@@ -569,6 +571,17 @@ export class RaceClient {
     this.bursts = this.bursts.filter((b) => now - b.at < 450);
     for (const b of this.bursts) list.push({ x: b.x, y: b.y, size: 3, draw: (c, px) => burst(c, px, (now - b.at) / 450) });
     return list;
+  }
+
+  /** Mon kart (en course seulement ; sinon il est dans les instantanés comme les autres). */
+  private mySprite(now: number): SpriteDraw | null {
+    if (!this.kart || this.mode(now) !== "race") return null;
+    const k = this.kart, fx = kartFx(k, now), hop = Math.max(0, 1 - (now - this.hopAt) / HOP_MS);
+    const color = this.colorOf(this.o.me.id, this.pilot), steer = this.steer;
+    return {
+      x: k.x, y: k.y, z: Math.sin(hop * Math.PI) * HOP_M, size: SPRITE_M.kart, heading: k.a,
+      draw: (c, px, view) => drawRacer(c, this.pilot, this.kartId, color, view, px, { fx, now, steer }),
+    };
   }
 
   /** La mini-carte : la piste vue de dessus (dessinée une fois par taille), les karts en pastilles. */
@@ -635,23 +648,6 @@ export class RaceClient {
     this.hud = next;
     this.onHud(next);
   }
-}
-
-/**
- * Un sprite collé sur la caméra (une boîte qu'on frôle, un kart qui nous double) remplirait l'écran : sous le bas de
- * l'écran (≈ 6 m), il s'efface entre NEAR_FADE et NEAR_GONE m de profondeur. Mon kart, lui, reste à CAM_DIST devant.
- */
-function nearFade(list: SpriteDraw[], cam: Cam, mine: KartPhys | null): SpriteDraw[] {
-  const ca = Math.cos(cam.a), sa = Math.sin(cam.a);
-  return list.filter((sp) => {
-    if (mine && sp.x === mine.x && sp.y === mine.y) return true;
-    const f = ((sp.x - cam.x) * ca + (sp.y - cam.y) * sa - NEAR_GONE) / (NEAR_FADE - NEAR_GONE);
-    if (f >= 1) return true;
-    if (f <= 0) return false;
-    const draw = sp.draw;
-    sp.draw = (c, px, view) => { c.globalAlpha *= f; draw(c, px, view); };
-    return true;
-  });
 }
 
 /* ---------- Petits dessins de la course ---------- */

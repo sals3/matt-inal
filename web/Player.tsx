@@ -234,7 +234,7 @@ function QuestionView({ s, me, g, inv }: { s: PublicState; me: Player; g: Return
       ) : q.type === "race" ? (
         <RaceGame key={q.id} q={q} s={s} me={me} offset={g.offset} done={done} send={g.send} />
       ) : q.type === "kart" ? (
-        <KartGame key={q.id} q={q} s={s} me={me} offset={g.offset} done={done} send={g.send} onKart={g.onKart} />
+        <KartGame key={q.id} q={q} s={s} me={me} offset={g.offset} done={done} send={g.send} trySend={g.trySend} onKart={g.onKart} />
       ) : q.type === "closest" ? (
         <div className="guess">
           <div className="guess-num">{guess}</div>

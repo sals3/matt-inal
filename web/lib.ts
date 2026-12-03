@@ -64,6 +64,13 @@ export type TapFn = (t: { hit: number | null; x: number; y: number; stunMs?: num
 /** 🏎️ Messages de course : instantanés des karts, événements (tirs, coups, arrivées) et objet en main. */
 export type KartMsg = Extract<ServerMsg, { t: "karts" | "kev" | "kitem" }>;
 export type KartFn = (m: KartMsg) => void;
+/** Envoie si le socket est ouvert, sinon rien (sans toast) : vrai si c'est parti. */
+export function wsSend(ws: WebSocket | null, m: ClientMsg): boolean {
+  if (ws?.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(m));
+  return true;
+}
+
 export function useGame(role: "player" | "host") {
   const [state, setState] = useState<PublicState | null>(null);
   const [connected, setConnected] = useState(false);
@@ -114,10 +121,10 @@ export function useGame(role: "player" | "host") {
   }, [role]);
 
   const send = useCallback((m: ClientMsg) => {
-    const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
-    else toast("Connexion perdue. On se reconnecte…");
+    if (!wsSend(wsRef.current, m)) toast("Connexion perdue. On se reconnecte…");
   }, []);
+  /** Pour les messages fréquents (positions et coups du Grand Prix) : hors ligne, rien ne part et pas de toast. */
+  const trySend = useCallback((m: ClientMsg) => wsSend(wsRef.current, m), []);
   const onReact = useCallback((f: ReactFn) => { reactSubs.current.add(f); return () => { reactSubs.current.delete(f); }; }, []);
   const onPower = useCallback((f: PowerFn) => { powerSubs.current.add(f); return () => { powerSubs.current.delete(f); }; }, []);
   const onHelp = useCallback((f: HelpFn) => { helpSubs.current.add(f); return () => { helpSubs.current.delete(f); }; }, []);
@@ -129,7 +136,7 @@ export function useGame(role: "player" | "host") {
     missed.forEach(f);
     return () => { kartSubs.current.delete(f); };
   }, []);
-  return { state, connected, send, offset, onReact, onPower, onHelp, onTap, onKart };
+  return { state, connected, send, trySend, offset, onReact, onPower, onHelp, onTap, onKart };
 }
 
 export function useNow(intervalMs = 100) {
