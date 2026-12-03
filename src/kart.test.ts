@@ -1092,6 +1092,48 @@ describe("la course côté serveur", () => {
     }
   });
 
+  test("le rush de sucre fait tourner les bots qu'il bouscule : une fois par bot et par rush, jamais le kart au sucre, pas sans rush annoncé", () => {
+    const k = withBots(["a"]);
+    const order = k.race.publicState().order, bot = order[6]!, other = order[5]!;
+    const hits = (from: number, to: string) => kevs(k, from).filter((e) => e.k === "hit" && e.to === to);
+    const besideBot = (fx: number) => {                   // a se colle à 2,2 m du bot (plus loin que le « bump »)
+      const b = k.race.selfState(bot)!, side = b.a + Math.PI / 2;
+      k.clock.t += 200;
+      k.race.pos("a", { x: b.x + Math.cos(side) * 2.2, y: b.y + Math.sin(side) * 2.2, a: b.a, v: 10, fx });
+      k.race.tick();
+    };
+    // Un fx SUGAR sans rush annoncé (aucun sucre utilisé) : rien.
+    let from = k.log.msgs.length;
+    besideBot(FX.SUGAR);
+    expect(hits(from, bot)).toHaveLength(0);
+    expect(k.race.selfState(bot)!.fx & FX.SPIN).toBe(0);
+    // a utilise son sucre : le bot qu'il frôle tourne, une seule fois pour ce rush.
+    priv(k).racers.get("a")!.item = "sugar"; priv(k).racers.get("a")!.n = 1;
+    priv(k).bots.get(bot)!.k.shield = false;
+    expect(k.race.use("a", false)).toBeNull();
+    from = k.log.msgs.length;
+    besideBot(FX.SUGAR);
+    expect(hits(from, bot)).toEqual([{ k: "hit", by: "a", to: bot, item: "sugar" }]);
+    expect(k.race.selfState(bot)!.fx & FX.SPIN).toBe(FX.SPIN);
+    besideBot(FX.SUGAR);
+    tickFor(k, 300);
+    expect(hits(from, bot)).toHaveLength(1);
+    // Un bot au sucre fait tourner un autre bot qu'il frôle, jamais lui-même.
+    const sweet = priv(k).racers.get(other)!;
+    sweet.item = "sugar"; sweet.n = 1; priv(k).bots.get(other)!.useAt = 0;
+    tickFor(k, 70);                                       // il s'en sert, puis son fx suit au pas de bot suivant
+    expect(sweet.item).toBeNull();
+    expect(sweet.fx & FX.SUGAR).toBe(FX.SUGAR);
+    const victim = order[4]!, vk = (priv(k).bots.get(victim) as unknown as { k: KartPhys }).k, sk = (priv(k).bots.get(other) as unknown as { k: KartPhys }).k;
+    vk.shield = false;
+    Object.assign(vk, { x: sk.x + Math.cos(sk.a + Math.PI / 2) * 2.2, y: sk.y + Math.sin(sk.a + Math.PI / 2) * 2.2, a: sk.a, v: sk.v });
+    from = k.log.msgs.length;
+    tickFor(k, 1000 / 30);
+    expect(hits(from, victim)).toEqual([{ k: "hit", by: other, to: victim, item: "sugar" }]);
+    expect(hits(from, other)).toHaveLength(0);
+    expect(k.race.selfState(other)!.fx & FX.SPIN).toBe(0);
+  });
+
   test("un bot ramasse une boîte (rien en privé), puis s'en sert 2 à 6 s plus tard", () => {
     const k = withBots(["a"]);
     const since = new Map<string, number>(), used: number[] = [];   // bot → heure où il a reçu (ou fini de se servir)

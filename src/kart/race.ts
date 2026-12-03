@@ -35,6 +35,7 @@ const BOX_REACH = 8;           // m : une boîte se ramasse à au plus 8 m de la
 const BOX_AGAIN_MS = 3000;     // la même boîte, pour le même pilote : pas avant 3 s
 const SYRUP_BACK = 3;          // m : le sirop est déposé derrière le kart
 const HIT_SLACK_MS = 2000;     // marge réseau pour se dire touché par une moutarde, une tourtière ou un sucre
+const SUGAR_BOT_REACH = 2.8;   // m : un kart au sucre bouscule un bot (2 m dans les navigateurs ; ici plus : la position des humains a du retard)
 
 type PosMsg = { x: number; y: number; a: number; v: number; fx: number };
 
@@ -263,6 +264,7 @@ export class KartRace {
     this.botItems(now);
     this.stepShots(now);
     this.landPies(now);
+    this.sugarOnBots(now);
     if (this.attacks.length) this.attacks = this.attacks.filter((a) => now <= a.until);
     if (this.gridFixed && ++this.ticks % 2 === 0) this.o.publish({ t: "karts", at: now, k: this.snaps() });
   }
@@ -506,6 +508,25 @@ export class KartRace {
       if (!r?.bot || r.finishedAt !== undefined) continue;
       a.hit.add(to);
       if (this.hitBot(r, "pie", now)) this.strike(a.by, to, "pie");
+    }
+  }
+
+  /**
+   * Les karts au sucre (humains ou bots) qui frôlent un bot le font tourner, côté serveur : une fois par bot et par rush
+   * (le `hit` de l'attaque du sucre), jamais le kart au sucre lui-même, et seulement pour un rush annoncé (un fx SUGAR
+   * sans sucre utilisé ne fait rien). Les humains bousculés le détectent eux-mêmes (sugarBump dans leur navigateur).
+   */
+  private sugarOnBots(now: number): void {
+    for (const a of this.attacks) {
+      if (a.item !== "sugar" || now > a.until) continue;
+      const s = this.racers.get(a.by);
+      if (!s || !(s.fx & FX.SUGAR) || s.finishedAt !== undefined) continue;
+      for (const r of this.racers.values()) {
+        if (!r.bot || r.id === a.by || r.finishedAt !== undefined || a.hit.has(r.id)) continue;
+        if (Math.hypot(r.x - s.x, r.y - s.y) > SUGAR_BOT_REACH) continue;
+        a.hit.add(r.id);
+        if (this.hitBot(r, "sugar", now)) this.strike(a.by, r.id, "sugar");
+      }
     }
   }
 
